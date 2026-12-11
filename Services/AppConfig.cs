@@ -37,6 +37,14 @@ public static class AppConfig
     {
         var env = Environment.GetEnvironmentVariable("REWARDS_NODE");
         if (!string.IsNullOrWhiteSpace(env)) return env;
+
+        // 优先使用随应用打包的 Node（与 exe 同目录），便于 Windows 免安装直接运行。
+        var baseDir = AppContext.BaseDirectory;
+        var bundledWin = Path.Combine(baseDir, "node.exe");
+        if (File.Exists(bundledWin)) return bundledWin;
+        var bundledNix = Path.Combine(baseDir, "node");
+        if (File.Exists(bundledNix)) return bundledNix;
+
         return "node";
     }
 }

@@ -65,6 +65,16 @@ dotnet publish -c Release -r win-x64 -o artifacts/win
 # 体积优化：追加 -p:SizeOptimized=true
 ```
 
+## 打包为 Windows 免安装包
+在 Linux（或任意平台）交叉生成 Windows x64 自包含程序（目标机无需安装 .NET）：
+```bash
+dotnet publish -c Release -r win-x64 -p:PublishAot=false -p:SelfContained=true -o artifacts/win-x64
+```
+再把运行所需放入同目录：`node.exe`（Node 24）、`backend/`（Control API 的 `dist/`、生产依赖 `node_modules/`、`scripts/`、`config.json`）。程序启动时优先使用 exe 同目录的 `node.exe`，并自动在 `backend/dist/control-api/server.js` 拉起后端。
+产物示例：`artifacts/RewardsApp-win-x64.zip`（含 `RewardsApp.exe` / `node.exe` / `backend/` / `启动.bat` / `使用说明.txt`）。
+
+> 注：`PublishAot=true`（单文件 NativeAOT）需在 Windows + MSVC 上执行；Linux 交叉发布请用上面的自包含（非 AOT）方式。
+
 ## 安全
 - 仓库**不含**任何 Token/账号密钥；`API_TOKEN` 只通过环境变量注入。
 - `.gitignore` 已排除 `bin/ obj/ backend/ node_modules/ .env`。

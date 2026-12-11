@@ -1,0 +1,19 @@
+# 构建产物
+bin/
+obj/
+artifacts/
+
+# 后端（独立仓库：zPan2327/Microsoft-Rewards-Script-Ch，克隆到 backend/）
+backend/
+node_modules/
+
+# IDE / 系统
+.vs/
+.idea/
+*.user
+.DS_Store
+*.log
+
+# 本地密钥 / 环境
+.env
+.env.local

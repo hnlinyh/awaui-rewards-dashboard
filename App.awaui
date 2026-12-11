@@ -1,0 +1,56 @@
+@* 应用根：当前为迁移基线，展示后端/连接状态；8 个视图将在云端继续实现。 *@
+<div class="app-root @(AppServices.Store.Dark.Value ? "theme-dark" : "")">
+    <div class="app">
+        <div class="app-head">
+            <div class="topbar">
+                <div class="brand">
+                    <div class="medal"><text class="medal-text">R</text></div>
+                    <div class="brand-col">
+                        <text class="brand-name">微软积分管家</text>
+                        <text class="brand-sub">Microsoft Rewards · AwAUI</text>
+                    </div>
+                </div>
+                <div class="pillnav"></div>
+                <div class="topbar-tools">
+                    <div class="field-pill" @onclick="() => AppServices.Store.Dark.Value = !AppServices.Store.Dark.Value">
+                        <text>@(AppServices.Store.Dark.Value ? "日间" : "夜间")</text>
+                    </div>
+                    <div class="sse @(AppServices.Store.Connected.Value ? "" : "off")">
+                        <span class="dot"></span>
+                        <text>@(AppServices.Store.Connected.Value ? "实时连接" : "已断开")</text>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div class="content">
+            <div class="view-head">
+                <div class="brand-col">
+                    <text class="view-title">迁移进行中</text>
+                    <text class="view-sub">核心服务已就绪，视图实现将于云端继续</text>
+                </div>
+            </div>
+
+            <div class="card card-col">
+                <text class="section-title">当前状态</text>
+                <div class="kv"><text class="k">后端进程</text><text class="v">@AppServices.Store.BackendState.Value</text></div>
+                <div class="kv"><text class="k">SSE 连接</text><text class="v">@(AppServices.Store.Connected.Value ? "已连接" : "未连接")</text></div>
+                <div class="kv"><text class="k">运行状态</text><text class="v">@Fmt.StateLabel(AppServices.Store.Status.Value?.State)</text></div>
+                <div class="kv"><text class="k">积分余额</text><text class="v">@Fmt.Num(AppServices.Store.Points.Value?.Balance)</text></div>
+                <div class="divider"></div>
+                <div class="row">
+                    <div class="btn btn-primary" @onclick="() => _ = AppServices.Store.StartRunAsync()"><text>开始</text></div>
+                    <div class="btn btn-danger" @onclick="() => _ = AppServices.Store.StopRunAsync()"><text>停止</text></div>
+                    <div class="btn" @onclick="() => _ = AppServices.Store.RefreshAllAsync()"><text>刷新</text></div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="toast-stack">
+        @foreach (var toast in AppServices.Store.Toasts.Items.Value)
+        {
+            <div @key="toast.Id" class="toast @toast.Variant"><text>@toast.Text</text></div>
+        }
+    </div>
+</div>

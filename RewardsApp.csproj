@@ -1,0 +1,61 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    Microsoft Rewards 管家 · Windows 桌面端（AwAUI 纯 C# 自绘 + NativeAOT）
+
+    组合根只做显式装配（平台 / 渲染 / 文本 / 主题），全部静态引用，无反射扫描，可 NativeAOT 发布。
+    .awaui 标记在构建期由 AwAUI.Markup 编译为普通 C#，UI 与业务均为纯 C#。
+  -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>RewardsApp</RootNamespace>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <LangVersion>preview</LangVersion>
+
+    <AwAUIUseDesktop>true</AwAUIUseDesktop>
+
+    <!-- NativeAOT 发布模式（不影响普通 build/run）：dotnet publish -c Release -r win-x64 -->
+    <PublishAot>true</PublishAot>
+  </PropertyGroup>
+
+  <!-- 可选体积优化预设：dotnet publish ... -p:SizeOptimized=true -->
+  <PropertyGroup Condition="'$(SizeOptimized)' == 'true'">
+    <StripSymbols>true</StripSymbols>
+    <DebugType>None</DebugType>
+    <DebugSymbols>false</DebugSymbols>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <InvariantTimezone>true</InvariantTimezone>
+    <OptimizationPreference>Size</OptimizationPreference>
+    <StackTraceSupport>false</StackTraceSupport>
+    <UseSystemResourceKeys>true</UseSystemResourceKeys>
+    <IlcFoldIdenticalMethodBodies>all</IlcFoldIdenticalMethodBodies>
+    <IlcGenerateCompleteTypeMetadata>false</IlcGenerateCompleteTypeMetadata>
+  </PropertyGroup>
+
+  <!-- 按 RID / 构建机 OS 选择桌面平台元包 -->
+  <PropertyGroup>
+    <AwAUIDesktopRuntime Condition="'$(RuntimeIdentifier)' != ''">$(RuntimeIdentifier)</AwAUIDesktopRuntime>
+    <AwAUIDesktopRuntime Condition="'$(AwAUIDesktopRuntime)' == '' and $([MSBuild]::IsOSPlatform('Windows'))">win</AwAUIDesktopRuntime>
+    <AwAUIDesktopRuntime Condition="'$(AwAUIDesktopRuntime)' == '' and $([MSBuild]::IsOSPlatform('OSX'))">osx</AwAUIDesktopRuntime>
+    <AwAUIDesktopRuntime Condition="'$(AwAUIDesktopRuntime)' == '' and $([MSBuild]::IsOSPlatform('Linux'))">linux</AwAUIDesktopRuntime>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="AwAUI" Version="0.2.4" />
+    <PackageReference Include="AwAUI.Markup" Version="0.2.4" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="AwAUI.Desktop.Windows" Version="0.2.4"
+                      Condition="$([System.String]::Copy('$(AwAUIDesktopRuntime)').StartsWith('win'))" />
+    <PackageReference Include="AwAUI.Desktop.macOS" Version="0.2.4"
+                      Condition="$([System.String]::Copy('$(AwAUIDesktopRuntime)').StartsWith('osx'))" />
+    <PackageReference Include="AwAUI.Desktop.Linux" Version="0.2.4"
+                      Condition="$([System.String]::Copy('$(AwAUIDesktopRuntime)').StartsWith('linux'))" />
+  </ItemGroup>
+
+  <!-- 项目级共享样式表（设计 token + 组件样式），构建期嵌入并自动登记 -->
+  <ItemGroup>
+    <AwAUIGlobalStylesheet Include="Styles/app.css" />
+  </ItemGroup>
+</Project>

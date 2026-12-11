@@ -1,0 +1,109 @@
+@* 账号：账号槽位列表、搜索、展开明细（会员进度 / 连续任务）。 *@
+<div class="view-head">
+    <div class="brand-col">
+        <text class="view-title">账号</text>
+        <text class="view-sub">已配置账号槽位、会员进度与连续任务</text>
+    </div>
+    <div class="row">
+        <input class="input" style="width:240px;" placeholder="搜索邮箱…" @bind="_search" />
+        <div class="btn btn-ghost" @onclick="() => _ = AppServices.Store.RefreshAllAsync()"><text>刷新</text></div>
+    </div>
+</div>
+
+@if (Filtered.Count == 0)
+{
+    <div class="card empty"><text>@(Accs.Count == 0 ? "暂无账号数据（连接后端后显示）" : "没有匹配的账号")</text></div>
+}
+else
+{
+    @foreach (var acc in Filtered)
+    {
+        <div class="acc-card" @key="acc.Index">
+            <div class="acc-head" @onclick="() => Toggle(acc.Index)">
+                <div class="avatar @UiHelp.AvatarClass(acc.Index)"><text>@UiHelp.Initials(acc.Email)</text></div>
+                <div class="fill">
+                    <div class="row" style="gap:8px;">
+                        <text style="font-weight:700;font-size:14px;">@acc.Email</text>
+                        <div class="badge b-blue"><text>@UiHelp.LevelLabel(acc.Level)</text></div>
+                        <div class="badge b-skip"><text>@Fmt.Region(acc.GeoLocale)</text></div>
+                        @if (acc.HasTotp)
+                        {
+                            <div class="badge b-green"><text>2FA</text></div>
+                        }
+                        @if (acc.HasRecoveryEmail)
+                        {
+                            <div class="badge b-skip"><text>恢复邮箱</text></div>
+                        }
+                    </div>
+                    <div class="row" style="gap:14px;margin-top:6px;">
+                        <text class="email-pill">已收集 @Fmt.Signed(acc.TotalCollected)</text>
+                        <text class="email-pill">连续成功 @acc.SuccessStreak 次</text>
+                        <text class="email-pill">运行 @acc.Runs 次</text>
+                    </div>
+                    <div class="progress" style="margin-top:8px;"><div class="bar pg-green" style="width:@(UiHelp.PctInt(acc.PointsProgress, SafeTotal(acc)))%"></div></div>
+                </div>
+                <div class="badge b-skip"><text>@(IsExpanded(acc.Index) ? "收起" : "展开")</text></div>
+            </div>
+            @if (IsExpanded(acc.Index))
+            {
+                <div class="acc-body">
+                    <div class="summary-grid">
+                        <div class="sg-item"><text class="sgl">积分进度</text><text class="sgv">@Fmt.Num(acc.PointsProgress)</text></div>
+                        <div class="sg-item"><text class="sgl">剩余积分</text><text class="sgv">@Fmt.Num(acc.PointsRemaining)</text></div>
+                        <div class="sg-item"><text class="sgl">终身获得</text><text class="sgv">@Fmt.Num(acc.LifetimeEarn)</text></div>
+                        <div class="sg-item"><text class="sgl">最近收集</text><text class="sgv">@Fmt.Signed(acc.LastCollected)</text></div>
+                        <div class="sg-item"><text class="sgl">最近运行</text><text class="sgv">@Fmt.DateShort(acc.LastRunAt)</text></div>
+                        <div class="sg-item"><text class="sgl">最近结果</text><text class="sgv">@(acc.LastSuccess == true ? "成功" : acc.LastSuccess == false ? "失败" : "—")</text></div>
+                    </div>
+                    @if (!string.IsNullOrEmpty(acc.LastError))
+                    {
+                        <div class="danger-zone" style="margin-top:12px;"><text style="color:var(--red-ink);font-weight:700;">@acc.LastError</text></div>
+                    }
+                    @if ((acc.Streaks?.Count ?? 0) > 0)
+                    {
+                        <text class="section-title" style="margin-top:16px;">连续任务</text>
+                        <div class="cluster" style="margin-top:8px;">
+                            @foreach (var st in acc.Streaks!)
+                            {
+                                <div @key="st.Partner" class="badge @(st.CompletedToday ? "b-green" : "b-skip")">
+                                    <text>@(st.Label ?? st.Partner) · @st.CurrentDay/@st.TotalDays</text>
+                                </div>
+                            }
+                        </div>
+                    }
+                </div>
+            }
+        </div>
+    }
+}
+
+@code {
+    readonly State<string> _search = new("");
+    readonly State<List<int>> _open = new(new List<int>());
+
+    List<AccountSlotDto> Accs => AppServices.Store.Accounts.Value;
+
+    List<AccountSlotDto> Filtered
+    {
+        get
+        {
+            string q = (_search.Value ?? "").Trim();
+            if (q.Length == 0) return Accs;
+            var list = new List<AccountSlotDto>();
+            foreach (var a in Accs)
+                if (a.Email.IndexOf(q, StringComparison.OrdinalIgnoreCase) >= 0) list.Add(a);
+            return list;
+        }
+    }
+
+    static double? SafeTotal(AccountSlotDto a) => (a.PointsProgress ?? 0) + (a.PointsRemaining ?? 0);
+
+    bool IsExpanded(int i) => _open.Value.Contains(i);
+
+    void Toggle(int i)
+    {
+        var next = new List<int>(_open.Value);
+        if (next.Contains(i)) next.Remove(i); else next.Add(i);
+        _open.Value = next;
+    }
+}

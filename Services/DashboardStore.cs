@@ -65,6 +65,8 @@ public sealed class DashboardStore : IDisposable
     public State<string> BackendState { get; } = new("off");
     public State<string> AccountContext { get; } = new("all");
     public State<string> Elapsed { get; } = new("00:00:00");
+    /// <summary>是否处于后端不可用的演示数据回退状态。</summary>
+    public State<bool> Demo { get; } = new(false);
 
     // ---- 数据状态 ----
     public State<StatusDto?> Status { get; } = new((StatusDto?)null);
@@ -109,8 +111,145 @@ public sealed class DashboardStore : IDisposable
         }
         else
         {
-            Toasts.Show("后端不可用：界面将显示离线状态", "warn");
+            LoadDemoData();
+            Demo.Value = true;
+            Toasts.Show("后端不可用：已回退到演示数据", "warn");
         }
+    }
+
+    /// <summary>后端不可用时填充有代表性的演示数据，使 8 个视图仍可浏览。</summary>
+    void LoadDemoData()
+    {
+        var now = DateTimeOffset.UtcNow;
+        Status.Value = new StatusDto
+        {
+            Name = "Microsoft Rewards Control API",
+            Version = "demo",
+            State = "idle",
+            Operation = "rewards",
+            StartedAt = now.AddMinutes(-42).ToString("o"),
+            LogCount = 6,
+            LatestLogId = 6,
+            Run = new RunSummaryDto
+            {
+                RunId = "demo-run",
+                Operation = "rewards",
+                AccountsSeen = 2,
+                Collected = 186,
+                PointsKnown = true,
+                Finished = false,
+                Status = "running",
+                Live = new RunLiveDto { CurrentAccount = "alex@example.com", CurrentBalance = 12480, Gained = 96, UpdatedAt = now.ToString("o") },
+                Totals = new RunTotalsDto { AccountsProcessed = 1, Collected = 186, PointsKnown = true, OldTotal = 12294, NewTotal = 12480, RuntimeMinutes = 42 },
+                Accounts = new List<RunAccountDto>(),
+            },
+        };
+        Points.Value = new PointsDto
+        {
+            State = "idle",
+            Running = false,
+            Balance = 12480,
+            Collected = 186,
+            PointsKnown = true,
+            AccountsTotal = 2,
+            AccountsSeen = 2,
+            Totals = new RunTotalsDto { AccountsProcessed = 2, Collected = 186, PointsKnown = true, OldTotal = 12294, NewTotal = 12480, RuntimeMinutes = 42 },
+            Accounts = new List<PointsAccountDto>
+            {
+                new() { Email = "alex@example.com", Level = 2, Collected = 96, PointsKnown = true, Balance = 7820, Status = "completed", Done = true, Success = true },
+                new() { Email = "bella@example.com", Level = 2, Collected = 90, PointsKnown = true, Balance = 4660, Status = "completed", Done = true, Success = true },
+            },
+        };
+        Health.Value = new HealthDto { Ok = true, Name = "Microsoft Rewards Control API", Version = "demo", State = "idle", UptimeSec = 2530, AuthRequired = true };
+        Root.Value = new RootInfoDto
+        {
+            Name = "Microsoft Rewards Control API",
+            Version = "demo",
+            AuthRequired = true,
+            Endpoints = new List<string> { "GET /health", "GET /status", "GET /points", "GET /accounts", "GET /logs", "GET /events", "POST /start", "POST /stop", "PATCH /config", "PUT /schedule" },
+        };
+        Accounts.Value = new List<AccountSlotDto>
+        {
+            new()
+            {
+                Index = 1, Email = "alex@example.com", GeoLocale = "US", Level = 2,
+                PointsProgress = 780, PointsRemaining = 220, LifetimeEarn = 18540, Runs = 12,
+                TotalCollected = 3260, PointsKnown = true, VerifiedCollected = 3200, SuccessStreak = 5,
+                LastRunAt = now.AddHours(-2).ToString("o"), LastCollected = 96, LastSuccess = true,
+                Streaks = new List<StreakDto> { new() { Partner = "bing", Label = "必应搜索", CompletedToday = true, CompletedDays = 5, CurrentDay = 5, TotalDays = 7 } },
+            },
+            new()
+            {
+                Index = 2, Email = "bella@example.com", GeoLocale = "US", Level = 1,
+                PointsProgress = 430, PointsRemaining = 570, LifetimeEarn = 6120, Runs = 8,
+                TotalCollected = 1980, PointsKnown = true, VerifiedCollected = 1980, SuccessStreak = 2,
+                LastRunAt = now.AddHours(-2).ToString("o"), LastCollected = 90, LastSuccess = true,
+                Streaks = new List<StreakDto> { new() { Partner = "bing", Label = "必应搜索", CompletedToday = true, CompletedDays = 2, CurrentDay = 2, TotalDays = 7 } },
+            },
+        };
+        History.Value = new List<RunHistoryDto>
+        {
+            new() { RunId = "run-3", Operation = "rewards", StartedAt = now.AddHours(-2).ToString("o"), EndedAt = now.AddHours(-1.3).ToString("o"), Status = "completed", Collected = 186, PointsKnown = true, Accounts = new List<HistoryAccountDto> { new() { Email = "alex@example.com", Status = "completed", DurationSeconds = 1900, Collected = 96, PointsKnown = true, Success = true }, new() { Email = "bella@example.com", Status = "completed", DurationSeconds = 1680, Collected = 90, PointsKnown = true, Success = true } } },
+            new() { RunId = "run-2", Operation = "rewards", StartedAt = now.AddDays(-1).ToString("o"), EndedAt = now.AddDays(-1).AddHours(0.6).ToString("o"), Status = "partial", Collected = 142, PointsKnown = true, Accounts = new List<HistoryAccountDto> { new() { Email = "alex@example.com", Status = "completed", DurationSeconds = 1750, Collected = 96, PointsKnown = true, Success = true }, new() { Email = "bella@example.com", Status = "failed", DurationSeconds = 300, Collected = 46, PointsKnown = true, Success = false, Error = "Session expired" } } },
+            new() { RunId = "run-1", Operation = "rewards", StartedAt = now.AddDays(-2).ToString("o"), EndedAt = now.AddDays(-2).AddHours(0.7).ToString("o"), Status = "completed", Collected = 201, PointsKnown = true, Accounts = new List<HistoryAccountDto>() },
+        };
+        Errors.Value = new List<LogEntryDto>
+        {
+            new() { Id = 101, Ts = now.AddMinutes(-90).ToString("o"), Level = "error", User = "bella@example.com", Source = "search", Message = "搜索配额 API 返回 429，稍后重试。" },
+            new() { Id = 102, Ts = now.AddMinutes(-45).ToString("o"), Level = "warn", User = "alex@example.com", Source = "daily-set", Message = "每日任务部分不可用。" },
+        };
+        Logs.Value = new List<LogEntryDto>
+        {
+            new() { Id = 1, Ts = now.AddMinutes(-40).ToString("o"), Level = "info", User = "alex@example.com", Platform = "desktop", Title = "开始运行", Message = "开始处理账号 alex@example.com" },
+            new() { Id = 2, Ts = now.AddMinutes(-38).ToString("o"), Level = "info", User = "alex@example.com", Platform = "desktop", Message = "完成桌面搜索 90 分" },
+            new() { Id = 3, Ts = now.AddMinutes(-30).ToString("o"), Level = "info", User = "alex@example.com", Platform = "desktop", Message = "完成每日任务集" },
+            new() { Id = 4, Ts = now.AddMinutes(-22).ToString("o"), Level = "warn", User = "bella@example.com", Platform = "mobile", Message = "移动搜索额度不足" },
+            new() { Id = 5, Ts = now.AddMinutes(-15).ToString("o"), Level = "info", User = "bella@example.com", Platform = "mobile", Message = "完成移动搜索 90 分" },
+            new() { Id = 6, Ts = now.AddMinutes(-8).ToString("o"), Level = "error", User = "bella@example.com", Platform = "mobile", Message = "领取奖励分失败：HTTP 403" },
+        };
+        LatestLogId.Value = 6;
+        Sessions.Value = new SessionsResponseDto
+        {
+            DatabaseExists = true,
+            Count = 2,
+            Accounts = 1,
+            Sessions = new List<SessionRowDto>
+            {
+                new() { Email = "alex@example.com", Platform = "desktop", UpdatedAt = now.AddHours(-3).ToString("o"), HasStorageState = true, HasFingerprint = true, CookieCount = 42 },
+                new() { Email = "alex@example.com", Platform = "mobile", UpdatedAt = now.AddHours(-3).ToString("o"), HasStorageState = true, HasFingerprint = true, CookieCount = 38 },
+            },
+        };
+        Schedule.Value = new ScheduleDto { Enabled = false, Cron = "0 7 * * *", SkipIfRunning = true, ExcludedAccountIndexes = new List<int>(), UpdatedAt = now.AddDays(-1).ToString("o"), Timezone = "UTC", Source = "override", Supported = true, Backend = "docker-cron", Writable = true };
+        var cfg = new JsonObject
+        {
+            ["clusters"] = 1,
+            ["rewardsMode"] = "browser",
+            ["headless"] = false,
+            ["debugLogs"] = false,
+            ["globalTimeout"] = "50sec",
+            ["accountDelay"] = new JsonObject { ["min"] = "1min", ["max"] = "3min" },
+            ["taskDelay"] = new JsonObject { ["min"] = "15sec", ["max"] = "30sec" },
+            ["workers"] = new JsonObject
+            {
+                ["doDailySet"] = true, ["doClaimBonusPoints"] = true, ["doMorePromotions"] = true, ["doPunchCards"] = true,
+                ["doAppPromotions"] = true, ["doDesktopSearch"] = true, ["doMobileSearch"] = true, ["doBonusSearches"] = false,
+                ["doDailyCheckIn"] = true, ["doReadToEarn"] = true, ["doActivateSearchPerk"] = true, ["doVisualSearch"] = false,
+            },
+            ["searchSettings"] = new JsonObject { ["maxSearchOnBingAttempts"] = 3, ["maxBonusSearches"] = 110, ["searchResultVisitTime"] = "20sec", ["useAccountLocale"] = true, ["runOnZeroPoints"] = false },
+            ["experimental"] = new JsonObject { ["edgeBrowsing"] = false },
+        };
+        Config.Value = new JsonObject { ["path"] = "config/config.json", ["redacted"] = true, ["config"] = cfg, ["revision"] = "demo-rev-1" };
+        Plan.Value = new JsonObject { ["version"] = 1, ["mode"] = "browser" };
+        Diagnostics.Value = new DiagnosticsResponseDto
+        {
+            Dir = "diagnostics",
+            Count = 2,
+            Entries = new List<DiagnosticEntryDto>
+            {
+                new() { Name = "2025-12-11_0920_alex", CreatedAt = now.AddHours(-2).ToString("o"), HasScreenshot = true, HasHtml = true, HasError = false },
+                new() { Name = "2025-12-10_2140_bella", CreatedAt = now.AddDays(-1).ToString("o"), HasScreenshot = true, HasHtml = false, HasError = true, Error = "选择账号时超时" },
+            },
+        };
     }
 
     void TickClock()
@@ -129,13 +268,21 @@ public sealed class DashboardStore : IDisposable
     async Task SafeRefreshLiveAsync()
     {
         if (!await _refreshGate.WaitAsync(0).ConfigureAwait(false)) return;
+        bool recovered = false;
         try
         {
-            try { Status.Value = await _api.GetStatusAsync().ConfigureAwait(false); } catch { }
+            try { Status.Value = await _api.GetStatusAsync().ConfigureAwait(false); recovered = true; } catch { }
             try { Points.Value = await _api.GetPointsAsync().ConfigureAwait(false); } catch { }
             try { Health.Value = await _api.GetHealthAsync().ConfigureAwait(false); } catch { }
         }
         finally { _refreshGate.Release(); }
+
+        if (recovered && Demo.Value)
+        {
+            Demo.Value = false;
+            Toasts.Show("已连接到 Control API，切换为实时数据", "ok");
+            await RefreshAllAsync().ConfigureAwait(false);
+        }
     }
 
     public async Task RefreshAllAsync()
@@ -151,7 +298,11 @@ public sealed class DashboardStore : IDisposable
             await Run("errors", async () => Errors.Value = (await _api.GetErrorsAsync()).Errors ?? new());
             await Run("sessions", async () => Sessions.Value = await _api.GetSessionsAsync());
             await Run("schedule", async () => Schedule.Value = await _api.GetScheduleAsync());
-            await Run("config", async () => Config.Value = await _api.GetConfigAsync());
+            await Run("config", async () =>
+            {
+                Config.Value = await _api.GetConfigAsync();
+                ConfigEtag.Value = _api.LastConfigEtag;
+            });
             await Run("plan", async () => Plan.Value = await _api.GetPlanAsync());
             await Run("diagnostics", async () => Diagnostics.Value = await _api.GetDiagnosticsAsync());
             await Run("logs", async () =>

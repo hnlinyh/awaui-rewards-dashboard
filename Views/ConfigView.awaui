@@ -1,0 +1,208 @@
+@* 配置：读取 /config（JsonNode）渲染关键字段，编辑后 PATCH 写回。 *@
+<div class="view-head">
+    <div class="brand-col">
+        <text class="view-title">配置</text>
+        <text class="view-sub">关键运行参数（改动在下次运行生效）</text>
+    </div>
+    <div class="row">
+        <div class="badge b-skip"><text>revision @Rev</text></div>
+        <div class="btn btn-ghost" @onclick="() => _ = AppServices.Store.RefreshAllAsync()"><text>重新加载</text></div>
+        <div class="btn btn-primary @(Loaded ? "" : "disabled")" @onclick="Save"><text>保存配置</text></div>
+    </div>
+</div>
+
+@if (!Loaded)
+{
+    <div class="card empty"><text>配置尚未加载（连接后端后显示）</text></div>
+}
+else
+{
+    <div class="card card-col">
+        <div class="row" style="justify-content:space-between;">
+            <text class="section-title">运行模式</text>
+            <text class="sub mono" style="font-size:11px;">@CfgPath</text>
+        </div>
+        <div class="cluster">
+            <div class="chip @(_rewardsMode.Value == "browser" ? "active" : "")" @onclick="ModeBrowser"><text>浏览器</text></div>
+            <div class="chip @(_rewardsMode.Value == "api" ? "active" : "")" @onclick="ModeApi"><text>API</text></div>
+        </div>
+        <div class="divider"></div>
+        <text class="section-title">常规参数</text>
+        <div class="settings-grid">
+            @foreach (var f in TextFields)
+            {
+                <div @key="f.Key" class="field-row">
+                    <div class="field-label">
+                        <text style="font-size:14px;font-weight:700;">@f.Label</text>
+                        <text style="font-size:12px;color:var(--ink-3);">@f.Key</text>
+                    </div>
+                    <input class="inline-input" value="@Text(f.Key)" @oninput="e => SetText(f.Key, e.Value)" />
+                </div>
+            }
+        </div>
+    </div>
+
+    <div class="card card-col" style="margin-top:16px;">
+        <text class="section-title">执行器</text>
+        <div class="workers-grid">
+            @foreach (var t in Toggles)
+            {
+                <div @key="t.Key" class="field-row" style="border:1px solid var(--line);border-radius:12px;padding:10px 12px;">
+                    <div class="field-label">
+                        <text style="font-size:13.5px;font-weight:700;">@t.Label</text>
+                        <text style="font-size:11px;color:var(--ink-3);">@t.Key</text>
+                    </div>
+                    <div class="toggle @(Bool(t.Key) ? "on" : "")" @onclick="() => ToggleBool(t.Key)"><div class="knob"></div></div>
+                </div>
+            }
+        </div>
+        <text class="sub" style="margin-top:8px;">配置写入需后端 API_ALLOW_CONFIG_WRITE=true；密钥字段原样保留（REDACTED）。</text>
+    </div>
+}
+
+@code {
+    sealed record FieldSpec(string Key, string Label, bool Number);
+    sealed record ToggleSpec(string Key, string Label);
+
+    static readonly IReadOnlyList<FieldSpec> TextFields = new List<FieldSpec>
+    {
+        new("clusters", "并发集群数", true),
+        new("globalTimeout", "全局超时", false),
+        new("accountDelay.min", "账号间隔·最小", false),
+        new("accountDelay.max", "账号间隔·最大", false),
+        new("taskDelay.min", "任务间隔·最小", false),
+        new("taskDelay.max", "任务间隔·最大", false),
+        new("searchSettings.maxSearchOnBingAttempts", "搜索最大尝试", true),
+        new("searchSettings.maxBonusSearches", "最大奖励搜索", true),
+        new("searchSettings.searchResultVisitTime", "结果停留时长", false),
+    };
+
+    static readonly IReadOnlyList<ToggleSpec> Toggles = new List<ToggleSpec>
+    {
+        new("headless", "无头模式"),
+        new("debugLogs", "调试日志"),
+        new("workers.doDailySet", "每日任务集"),
+        new("workers.doClaimBonusPoints", "领取奖励分"),
+        new("workers.doMorePromotions", "更多促销"),
+        new("workers.doPunchCards", "打卡任务"),
+        new("workers.doAppPromotions", "App 促销"),
+        new("workers.doDesktopSearch", "桌面搜索"),
+        new("workers.doMobileSearch", "移动搜索"),
+        new("workers.doBonusSearches", "奖励搜索"),
+        new("workers.doDailyCheckIn", "每日签到"),
+        new("workers.doReadToEarn", "阅读赚取"),
+        new("workers.doActivateSearchPerk", "激活搜索特权"),
+        new("workers.doVisualSearch", "视觉搜索"),
+        new("searchSettings.useAccountLocale", "使用账号区域"),
+        new("searchSettings.runOnZeroPoints", "零积分也运行"),
+        new("experimental.edgeBrowsing", "Edge 浏览"),
+    };
+
+    readonly State<Dictionary<string, string>> _text = new(new Dictionary<string, string>());
+    readonly State<Dictionary<string, bool>> _bool = new(new Dictionary<string, bool>());
+    readonly State<string> _rewardsMode = new("browser");
+    IDisposable? _seed;
+    bool _seeded;
+    string _seededRev = "";
+
+    bool Loaded => AppServices.Store.Config.Value?["config"] is JsonObject;
+    string Rev => AppServices.Store.Config.Value?["revision"]?.ToString() ?? "—";
+    string CfgPath => AppServices.Store.Config.Value?["path"]?.ToString() ?? "—";
+
+    string Text(string key) => _text.Value.TryGetValue(key, out var v) ? v : "";
+    bool Bool(string key) => _bool.Value.TryGetValue(key, out var v) && v;
+
+    void SetText(string key, string value)
+    {
+        var d = new Dictionary<string, string>(_text.Value);
+        d[key] = value;
+        _text.Value = d;
+    }
+
+    void ToggleBool(string key)
+    {
+        var d = new Dictionary<string, bool>(_bool.Value);
+        d[key] = !Bool(key);
+        _bool.Value = d;
+    }
+
+    void ModeBrowser() => _rewardsMode.Value = "browser";
+    void ModeApi() => _rewardsMode.Value = "api";
+
+    protected override void OnMount()
+    {
+        _seed = Reactive.Effect(() =>
+        {
+            var root = AppServices.Store.Config.Value;
+            var cfg = root?["config"];
+            string rev = root?["revision"]?.ToString() ?? "";
+            if (_seeded && rev == _seededRev) return;
+            _seeded = true;
+            _seededRev = rev;
+
+            var text = new Dictionary<string, string>();
+            foreach (var f in TextFields) text[f.Key] = AsText(GetPath(cfg, f.Key));
+            _text.Value = text;
+
+            var bo = new Dictionary<string, bool>();
+            foreach (var t in Toggles) bo[t.Key] = AsBool(GetPath(cfg, t.Key));
+            _bool.Value = bo;
+
+            string mode = AsText(GetPath(cfg, "rewardsMode"));
+            _rewardsMode.Value = mode.Length == 0 ? "browser" : mode;
+        });
+    }
+
+    protected override void OnUnmount() => _seed?.Dispose();
+
+    void Save()
+    {
+        if (!Loaded)
+        {
+            AppServices.Store.Toasts.Show("配置尚未加载", "warn");
+            return;
+        }
+        var patch = new JsonObject();
+        foreach (var f in TextFields)
+        {
+            string raw = Text(f.Key);
+            if (raw.Length == 0) continue;
+            if (f.Number && long.TryParse(raw, out var l)) SetPath(patch, f.Key, JsonValue.Create(l));
+            else SetPath(patch, f.Key, JsonValue.Create(raw));
+        }
+        foreach (var t in Toggles) SetPath(patch, t.Key, JsonValue.Create(Bool(t.Key)));
+        SetPath(patch, "rewardsMode", JsonValue.Create(_rewardsMode.Value));
+        _ = AppServices.Store.SaveConfigAsync(patch);
+    }
+
+    static JsonNode? GetPath(JsonNode? root, string path)
+    {
+        var cur = root;
+        foreach (var seg in path.Split('.'))
+        {
+            if (cur is JsonObject obj && obj.TryGetPropertyValue(seg, out var next)) cur = next;
+            else return null;
+        }
+        return cur;
+    }
+
+    static void SetPath(JsonObject root, string path, JsonNode? value)
+    {
+        var segs = path.Split('.');
+        var cur = root;
+        for (int i = 0; i < segs.Length - 1; i++)
+        {
+            if (cur[segs[i]] is JsonObject next) cur = next;
+            else { var nn = new JsonObject(); cur[segs[i]] = nn; cur = nn; }
+        }
+        cur[segs[^1]] = value;
+    }
+
+    static string AsText(JsonNode? node) => node?.ToString() ?? "";
+
+    static bool AsBool(JsonNode? node)
+    {
+        try { return node is not null && node.GetValue<bool>(); }
+        catch { return string.Equals(node?.ToString(), "true", StringComparison.OrdinalIgnoreCase); }
+    }
+}

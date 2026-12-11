@@ -1,0 +1,77 @@
+@* 历史：已完成运行记录，可展开账号明细。 *@
+<div class="view-head">
+    <div class="brand-col">
+        <text class="view-title">历史</text>
+        <text class="view-sub">已完成运行记录与账号明细</text>
+    </div>
+    <div class="btn btn-ghost" @onclick="() => _ = AppServices.Store.RefreshAllAsync()"><text>刷新</text></div>
+</div>
+
+@if (Runs.Count == 0)
+{
+    <div class="card empty"><text>暂无历史运行记录</text></div>
+}
+else
+{
+    @foreach (var run in Runs)
+    {
+        <div class="acc-card" @key="RunKey(run)">
+            <div class="acc-head" @onclick="() => Toggle(RunKey(run))">
+                <div class="fill">
+                    <div class="row" style="gap:10px;">
+                        <text style="font-weight:700;">@Fmt.DateShort(run.StartedAt)</text>
+                        <div class="@Fmt.StatusBadgeClass(run.Status)"><text>@Fmt.StatusLabel(run.Status)</text></div>
+                        <div class="badge b-skip"><text>@(run.Operation == "session-regeneration" ? "会话重生成" : "积分任务")</text></div>
+                    </div>
+                    <div class="row" style="gap:16px;margin-top:6px;">
+                        <text class="email-pill">收集 @Fmt.Signed(run.Collected)</text>
+                        <text class="email-pill">账号 @(run.Accounts?.Count ?? 0)</text>
+                        <text class="email-pill">结束 @Fmt.DateShort(run.EndedAt)</text>
+                    </div>
+                </div>
+                <div class="badge b-skip"><text>@(IsOpen(RunKey(run)) ? "收起" : "明细")</text></div>
+            </div>
+            @if (IsOpen(RunKey(run)) && (run.Accounts?.Count ?? 0) > 0)
+            {
+                <div class="acc-body">
+                    <div class="table">
+                        <div class="thead">
+                            <text class="tcell" style="width:34%;">账号</text>
+                            <text class="tcell" style="width:88px;">状态</text>
+                            <text class="tcell" style="width:96px;">收集</text>
+                            <text class="tcell" style="width:80px;">用时</text>
+                            <text class="tcell">错误</text>
+                        </div>
+                        @foreach (var a in run.Accounts!)
+                        {
+                            <div class="trow" @key="a.Email">
+                                <text class="tcell" style="width:34%;">@a.Email</text>
+                                <div class="tcell" style="width:88px;"><div class="@Fmt.StatusBadgeClass(a.Status)"><text>@Fmt.StatusLabel(a.Status)</text></div></div>
+                                <text class="tcell num" style="width:96px;">@Fmt.Signed(a.Collected)</text>
+                                <text class="tcell" style="width:80px;">@Fmt.Dur(a.DurationSeconds)</text>
+                                <text class="tcell muted">@(a.Error ?? "")</text>
+                            </div>
+                        }
+                    </div>
+                </div>
+            }
+        </div>
+    }
+}
+
+@code {
+    readonly State<List<string>> _open = new(new List<string>());
+
+    List<RunHistoryDto> Runs => AppServices.Store.History.Value;
+
+    static string RunKey(RunHistoryDto r) => r.RunId ?? (r.StartedAt ?? "?");
+
+    bool IsOpen(string k) => _open.Value.Contains(k);
+
+    void Toggle(string k)
+    {
+        var next = new List<string>(_open.Value);
+        if (next.Contains(k)) next.Remove(k); else next.Add(k);
+        _open.Value = next;
+    }
+}

@@ -1,0 +1,99 @@
+@* 诊断：错误汇总 + /diagnostics 快照列表 + 文件下载 URL。 *@
+<div class="view-head">
+    <div class="brand-col">
+        <text class="view-title">诊断</text>
+        <text class="view-sub">诊断快照与错误汇总</text>
+    </div>
+    <div class="btn btn-ghost" @onclick="() => _ = AppServices.Store.RefreshAllAsync()"><text>刷新</text></div>
+</div>
+
+<div class="bento">
+    <div class="card s4 card-col">
+        <text class="section-title">快照目录</text>
+        <div class="kv"><text class="k">目录</text><text class="v mono" style="font-size:11px;">@(Dir ?? "—")</text></div>
+        <div class="kv"><text class="k">数量</text><text class="v">@Entries.Count</text></div>
+        <div class="kv"><text class="k">错误日志</text><text class="v">@ErrorList.Count</text></div>
+    </div>
+    <div class="card s8 card-col">
+        <text class="section-title">错误日志</text>
+        @if (ErrorList.Count == 0)
+        {
+            <div class="empty"><text>暂无错误</text></div>
+        }
+        else
+        {
+            @foreach (var e in ErrorList.Take(8))
+            {
+                <div @key="e.Id" class="log-row error">
+                    <text class="log-ts">@Fmt.TimeShort(e.Ts)</text>
+                    <text class="lvl lvl-error">@e.Level</text>
+                    <text class="log-user">@(e.User ?? "—")</text>
+                    <span class="mod-tag">@(e.Source ?? "—")</span>
+                    <text class="term">@e.Message</text>
+                </div>
+            }
+        }
+    </div>
+</div>
+
+<text class="section-title" style="margin:20px 0 12px;">快照列表</text>
+@if (Entries.Count == 0)
+{
+    <div class="card empty"><text>暂无诊断快照</text></div>
+}
+else
+{
+    <div class="diag-grid">
+        @foreach (var d in Entries)
+        {
+            <div @key="d.Name" class="diag-card">
+                <div class="diag-thumb"><text>@(d.HasScreenshot ? "截图" : "快照")</text></div>
+                <div class="diag-body">
+                    <text class="mono" style="font-weight:700;">@d.Name</text>
+                    <text class="sub">@Fmt.DateShort(d.CreatedAt)</text>
+                    <div class="cluster">
+                        @if (d.HasScreenshot)
+                        {
+                            <div class="badge b-blue"><text>截图</text></div>
+                        }
+                        @if (d.HasHtml)
+                        {
+                            <div class="badge b-skip"><text>HTML</text></div>
+                        }
+                        @if (d.HasError)
+                        {
+                            <div class="badge b-red"><text>错误</text></div>
+                        }
+                    </div>
+                    @if (!string.IsNullOrEmpty(d.Error))
+                    {
+                        <text class="sub" style="color:var(--red-ink);">@d.Error</text>
+                    }
+                    <div class="card-col" style="gap:2px;margin-top:4px;">
+                        @if (d.HasScreenshot)
+                        {
+                            <text class="mono sub" style="font-size:10.5px;word-break:break-all;">@(Url(d.Name, "screenshot.png"))</text>
+                        }
+                        @if (d.HasHtml)
+                        {
+                            <text class="mono sub" style="font-size:10.5px;word-break:break-all;">@(Url(d.Name, "dump.html"))</text>
+                        }
+                        @if (d.HasError)
+                        {
+                            <text class="mono sub" style="font-size:10.5px;word-break:break-all;">@(Url(d.Name, "error.txt"))</text>
+                        }
+                    </div>
+                </div>
+            </div>
+        }
+    </div>
+}
+
+@code {
+    string? Dir => AppServices.Store.Diagnostics.Value?.Dir;
+    List<DiagnosticEntryDto> Entries => AppServices.Store.Diagnostics.Value?.Entries ?? new List<DiagnosticEntryDto>();
+    List<LogEntryDto> ErrorList => AppServices.Store.Errors.Value;
+
+    string Url(string name, string file) =>
+        AppServices.Api.BaseUrl + "/diagnostics/" + Uri.EscapeDataString(name) + "/" + file;
+}

@@ -34,6 +34,9 @@ public sealed class ControlApiClient : IDisposable
 
     internal HttpClient Http => _http;
 
+    /// <summary>最近一次 GET /config 返回的 ETag（用于 PATCH 的 If-Match）。</summary>
+    public string? LastConfigEtag { get; private set; }
+
     async Task<T> GetAsync<T>(string path, JsonTypeInfo<T> ti, CancellationToken ct)
     {
         using var resp = await _http.GetAsync(path, ct).ConfigureAwait(false);
@@ -80,6 +83,7 @@ public sealed class ControlApiClient : IDisposable
         using var resp = await _http.GetAsync("config", ct).ConfigureAwait(false);
         var text = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
         if (!resp.IsSuccessStatusCode) throw new ControlApiException((int)resp.StatusCode, text);
+        LastConfigEtag = resp.Headers.ETag?.ToString();
         return JsonNode.Parse(text);
     }
 

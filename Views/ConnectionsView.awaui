@@ -1,0 +1,148 @@
+@* 连接：Control API 健康、端点、会话列表 + 重新生成会话确认弹窗。 *@
+<div class="view-head">
+    <div class="brand-col">
+        <text class="view-title">连接</text>
+        <text class="view-sub">Control API 健康、端点与会话</text>
+    </div>
+    <div class="row">
+        <div class="btn btn-ghost" @onclick="() => _ = AppServices.Store.RefreshAllAsync()"><text>刷新</text></div>
+        <div class="btn btn-soft" @onclick="AskRegen"><text>重新生成会话</text></div>
+    </div>
+</div>
+
+<div class="nodes-grid">
+    <div class="node current">
+        <div class="row" style="justify-content:space-between;">
+            <text class="section-title">Control API</text>
+            <div class="badge @(Healthy ? "b-green" : "b-red")"><text>@(Healthy ? "在线" : "离线")</text></div>
+        </div>
+        <div class="kv"><text class="k">地址</text><text class="v mono" style="font-size:11px;">@AppServices.Api.BaseUrl</text></div>
+        <div class="kv"><text class="k">名称</text><text class="v">@(H?.Name ?? "—")</text></div>
+        <div class="kv"><text class="k">版本</text><text class="v">@(H?.Version ?? "—")</text></div>
+        <div class="kv"><text class="k">状态</text><text class="v">@Fmt.StateLabel(H?.State ?? "idle")</text></div>
+        <div class="kv"><text class="k">运行时长</text><text class="v">@(H is null ? "—" : H.UptimeSec + "s")</text></div>
+        <div class="kv"><text class="k">鉴权</text><text class="v">@((H?.AuthRequired ?? false) ? "需要 Token" : "已关闭")</text></div>
+    </div>
+
+    <div class="node">
+        <div class="row" style="justify-content:space-between;">
+            <text class="section-title">SSE 事件流</text>
+            <div class="badge @(AppServices.Store.Connected.Value ? "b-green" : "b-red")"><text>@(AppServices.Store.Connected.Value ? "已连接" : "已断开")</text></div>
+        </div>
+        <div class="kv"><text class="k">后端进程</text><text class="v">@AppServices.Store.BackendState.Value</text></div>
+        <div class="kv"><text class="k">最新日志 ID</text><text class="v">@AppServices.Store.LatestLogId.Value</text></div>
+        <div class="kv"><text class="k">运行状态</text><text class="v">@Fmt.StateLabel(AppServices.Store.Status.Value?.State)</text></div>
+        <text class="sub">断线后自动重连并携带 Last-Event-ID。</text>
+    </div>
+
+    <div class="node">
+        <text class="section-title">写能力</text>
+        <div class="kv"><text class="k">定时写入</text><text class="v">@(SchedWritable ? "允许" : "只读")</text></div>
+        <div class="kv"><text class="k">定时后端</text><text class="v">@(AppServices.Store.Schedule.Value?.Backend ?? "—")</text></div>
+        <div class="kv"><text class="k">定时支持</text><text class="v">@(SchedSupported ? "是" : "否")</text></div>
+        <div class="kv"><text class="k">配置写入</text><text class="v">按后端 API_ALLOW_CONFIG_WRITE</text></div>
+        <text class="sub">未开启写能力时，配置/定时保存会被后端拒绝并提示。</text>
+    </div>
+</div>
+
+<div class="card card-col" style="margin-top:16px;">
+    <div class="row" style="justify-content:space-between;">
+        <text class="section-title">会话</text>
+        <div class="row">
+            <div class="badge b-skip"><text>@SessionCount 行 · @AccountCount 个账号</text></div>
+            <div class="btn btn-sm" @onclick="() => _ = AppServices.Store.RefreshSessionsAsync()"><text>刷新会话</text></div>
+        </div>
+    </div>
+    @if (!SessionsExist)
+    {
+        <div class="empty"><text>无会话数据库（尚未登录）</text></div>
+    }
+    else if (SessionRows.Count == 0)
+    {
+        <div class="empty"><text>暂无会话记录</text></div>
+    }
+    else
+    {
+        @foreach (var s in SessionRows)
+        {
+            <div class="session-row" @key="SessionKey(s)">
+                <div class="avatar @UiHelp.AvatarClass(Idx(s.Email))"><text>@UiHelp.Initials(s.Email)</text></div>
+                <div class="fill">
+                    <text style="font-weight:700;">@s.Email</text>
+                    <div class="row" style="gap:8px;margin-top:4px;flex-wrap:wrap;">
+                        <div class="badge b-blue"><text>@(s.Platform == "mobile" ? "移动" : "桌面")</text></div>
+                        <div class="badge @(s.HasStorageState ? "sp-ok" : "sp-off")"><text>@(s.HasStorageState ? "已存状态" : "无状态")</text></div>
+                        @if (s.HasFingerprint)
+                        {
+                            <div class="badge b-skip"><text>指纹</text></div>
+                        }
+                        <text class="email-pill">Cookie @(s.CookieCount?.ToString() ?? "?")</text>
+                        <text class="email-pill">@Fmt.DateShort(s.UpdatedAt)</text>
+                    </div>
+                </div>
+                <div class="btn btn-sm btn-danger" @onclick="() => DeleteSession(s.Email)"><text>删除</text></div>
+            </div>
+        }
+    }
+</div>
+
+<div class="card card-col" style="margin-top:16px;">
+    <text class="section-title">端点</text>
+    <div class="cluster">
+        @foreach (var ep in Endpoints)
+        {
+            <div @key="ep" class="badge b-skip mono"><text>@ep</text></div>
+        }
+    </div>
+</div>
+
+@if (_confirmOpen.Value)
+{
+    <div class="scrim">
+        <div class="dialog">
+            <text class="section-title">重新生成登录会话</text>
+            <text class="sub">将对所有账号执行“仅登录”任务（不运行积分任务）。过程会打开浏览器，可能要求 Authenticator 批准或数字匹配。确认继续？</text>
+            <div class="match-code">SESSION</div>
+            <div class="row" style="justify-content:flex-end;gap:8px;">
+                <div class="btn" @onclick="() => _confirmOpen.Value = false"><text>取消</text></div>
+                <div class="btn btn-primary" @onclick="ConfirmRegen"><text>确认重生成</text></div>
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    readonly State<bool> _confirmOpen = new(false);
+
+    HealthDto? H => AppServices.Store.Health.Value;
+    bool Healthy => H?.Ok == true;
+    bool SchedWritable => AppServices.Store.Schedule.Value?.Writable == true;
+    bool SchedSupported => AppServices.Store.Schedule.Value?.Supported == true;
+    List<string> Endpoints => AppServices.Store.Root.Value?.Endpoints ?? new List<string>();
+    bool SessionsExist => AppServices.Store.Sessions.Value?.DatabaseExists == true;
+    int SessionCount => AppServices.Store.Sessions.Value?.Count ?? 0;
+    int AccountCount => AppServices.Store.Sessions.Value?.Accounts ?? 0;
+    List<SessionRowDto> SessionRows => AppServices.Store.Sessions.Value?.Sessions ?? new List<SessionRowDto>();
+
+    static string SessionKey(SessionRowDto s) => s.Email + "#" + s.Platform;
+
+    static int Idx(string email)
+    {
+        unchecked
+        {
+            int h = 0;
+            foreach (var c in email) h = h * 31 + c;
+            return h & 0x7fffffff;
+        }
+    }
+
+    void AskRegen() => _confirmOpen.Value = true;
+
+    void ConfirmRegen()
+    {
+        _confirmOpen.Value = false;
+        _ = AppServices.Store.RegenerateSessionsAsync();
+    }
+
+    void DeleteSession(string email) => _ = AppServices.Store.DeleteSessionAsync(email);
+}

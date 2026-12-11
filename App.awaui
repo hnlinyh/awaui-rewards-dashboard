@@ -1,4 +1,4 @@
-@* 应用根：当前为迁移基线，展示后端/连接状态；8 个视图将在云端继续实现。 *@
+@* 应用根：顶栏导航 pill + 运行控制条 + 8 视图切换 + Toast。数据全部来自 AppServices.Store。 *@
 <div class="app-root @(AppServices.Store.Dark.Value ? "theme-dark" : "")">
     <div class="app">
         <div class="app-head">
@@ -10,40 +10,90 @@
                         <text class="brand-sub">Microsoft Rewards · AwAUI</text>
                     </div>
                 </div>
-                <div class="pillnav"></div>
+                <div class="pillnav">
+                    @foreach (var nav in NavItems)
+                    {
+                        <div @key="nav.Id" class="pill @(AppServices.Store.View.Value == nav.Id ? "active" : "")" @onclick="() => Go(nav.Id)">
+                            <span class="pill-ico">@nav.Glyph</span>
+                            <text>@nav.Label</text>
+                        </div>
+                    }
+                </div>
                 <div class="topbar-tools">
-                    <div class="field-pill" @onclick="() => AppServices.Store.Dark.Value = !AppServices.Store.Dark.Value">
-                        <text>@(AppServices.Store.Dark.Value ? "日间" : "夜间")</text>
+                    <div class="field-pill">
+                        <span class="dot"></span>
+                        <text>@AccountContextText</text>
                     </div>
                     <div class="sse @(AppServices.Store.Connected.Value ? "" : "off")">
                         <span class="dot"></span>
                         <text>@(AppServices.Store.Connected.Value ? "实时连接" : "已断开")</text>
                     </div>
-                </div>
-            </div>
-        </div>
-
-        <div class="content">
-            <div class="view-head">
-                <div class="brand-col">
-                    <text class="view-title">迁移进行中</text>
-                    <text class="view-sub">核心服务已就绪，视图实现将于云端继续</text>
+                    <div class="field-pill theme-toggle" @onclick="() => AppServices.Store.Dark.Value = !AppServices.Store.Dark.Value">
+                        <text>@(AppServices.Store.Dark.Value ? "日间" : "夜间")</text>
+                    </div>
                 </div>
             </div>
 
-            <div class="card card-col">
-                <text class="section-title">当前状态</text>
-                <div class="kv"><text class="k">后端进程</text><text class="v">@AppServices.Store.BackendState.Value</text></div>
-                <div class="kv"><text class="k">SSE 连接</text><text class="v">@(AppServices.Store.Connected.Value ? "已连接" : "未连接")</text></div>
-                <div class="kv"><text class="k">运行状态</text><text class="v">@Fmt.StateLabel(AppServices.Store.Status.Value?.State)</text></div>
-                <div class="kv"><text class="k">积分余额</text><text class="v">@Fmt.Num(AppServices.Store.Points.Value?.Balance)</text></div>
-                <div class="divider"></div>
-                <div class="row">
-                    <div class="btn btn-primary" @onclick="() => _ = AppServices.Store.StartRunAsync()"><text>开始</text></div>
-                    <div class="btn btn-danger" @onclick="() => _ = AppServices.Store.StopRunAsync()"><text>停止</text></div>
+            <div class="runbar">
+                <div class="@Fmt.StateClass(RunState)">
+                    <span class="led"></span>
+                    <text>@Fmt.StateLabel(RunState)</text>
+                </div>
+                <div class="run-meta">
+                    <div class="run-stat"><text class="k">当前账号</text><text class="v">@CurrentAccountText</text></div>
+                    <div class="run-stat"><text class="k">进度</text><text class="v">@ProgressText</text></div>
+                    <div class="run-stat"><text class="k">已运行</text><text class="v">@AppServices.Store.Elapsed.Value</text></div>
+                    <div class="run-stat"><text class="k">操作</text><text class="v">@OperationText</text></div>
+                </div>
+                <div class="run-actions">
+                    <div class="btn btn-primary @(CanStart ? "" : "disabled")" @onclick="() => OnStart()"><text>开始</text></div>
+                    <div class="btn btn-danger @(CanStop ? "" : "disabled")" @onclick="() => OnStop()"><text>停止</text></div>
+                    <div class="btn @(CanStart ? "" : "disabled")" @onclick="() => OnRestart()"><text>重启</text></div>
                     <div class="btn" @onclick="() => _ = AppServices.Store.RefreshAllAsync()"><text>刷新</text></div>
                 </div>
             </div>
+
+            @if (AppServices.Store.Demo.Value)
+            {
+                <div class="card" style="margin-top:12px;background-color:var(--orange-soft);border-color:rgba(255,149,0,.4);padding:10px 16px;">
+                    <text style="color:var(--orange-ink);font-weight:700;">离线演示数据：未连接到 Control API，界面显示示例数据。设置 REWARDS_API_TOKEN 并启动后端后将自动接入真实数据。</text>
+                </div>
+            }
+        </div>
+
+        <div class="content">
+            @if (AppServices.Store.View.Value == "overview")
+            {
+                <OverviewView />
+            }
+            else if (AppServices.Store.View.Value == "accounts")
+            {
+                <AccountsView />
+            }
+            else if (AppServices.Store.View.Value == "logs")
+            {
+                <LogsView />
+            }
+            else if (AppServices.Store.View.Value == "history")
+            {
+                <HistoryView />
+            }
+            else if (AppServices.Store.View.Value == "config")
+            {
+                <ConfigView />
+            }
+            else if (AppServices.Store.View.Value == "schedule")
+            {
+                <ScheduleView />
+            }
+            else if (AppServices.Store.View.Value == "diagnostics")
+            {
+                <DiagnosticsView />
+            }
+            else
+            {
+                <ConnectionsView />
+            }
         </div>
     </div>
 

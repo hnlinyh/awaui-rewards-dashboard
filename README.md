@@ -5,7 +5,7 @@
 UI 用 [AwAUI](https://awaui.com) 纯 C# 自绘（`.awaui` 声明式组件，构建期编译为 C#，无 WebView、零运行时反射），
 后端用 Node 进程托管，应用通过 HTTP + SSE 连接 Control API。
 
-> 状态：**迁移中（WIP）**。核心服务层已完成，8 个视图的 UI 尚未实现，留待云端继续。
+> 状态：**已完成**。核心服务层 + 8 个视图 + 顶栏/运行控制条 + 真实 Control API/SSE 接入均已实现。
 
 ## 技术栈
 - .NET 10 + AwAUI 0.2.4（`AwAUI` 元包 + `AwAUI.Markup` 源生成器 + `AwAUI.Desktop.Windows`）
@@ -13,29 +13,31 @@ UI 用 [AwAUI](https://awaui.com) 纯 C# 自绘（`.awaui` 声明式组件，构
 - 后端：Node ≥ 24 的 Control API（`127.0.0.1:3010`，Token 鉴权，SSE `/events`）
 
 ## 当前进度
-已完成（`Services/`）：
-- `ControlApiClient`：28 个端点的强类型 HTTP 封装（Token、camelCase、源生成 JSON）
+全部完成：**8 个视图 + 顶栏导航 + 运行控制条 + 真实 Control API 接入**。
+
+服务层（`Services/`）：
+- `ControlApiClient`：28 个端点的强类型 HTTP 封装（Token、camelCase、源生成 JSON、`GET /config` ETag）
 - `SseClient`：`/events` SSE 订阅，事件回调 + 断线重连 + `Last-Event-ID`
 - `BackendHost`：托管 `node dist/control-api/server.js`，解析 `__API_READY__`，优雅关闭
-- `DashboardStore`：集中状态（Status/Points/Logs/History/Accounts/Sessions/Schedule/Config/Plan/Diagnostics…）+ 轮询 + SSE 归并 + 运行控制动作 + Toast
+- `DashboardStore`：集中状态 + 轮询 + SSE 归并 + 运行控制 + Toast；连不上后端时回退演示数据并提示
 - `Models.cs`：Control API 全部 DTO（源生成 `JsonSerializerContext`，NativeAOT 安全）
-- `Styles/app.css`：Apple-Bento 设计 token 与全套组件样式
 
-待办（云端继续）：
-- `Views/` 下 8 个视图：总览 / 账号 / 日志 / 历史 / 配置 / 定时 / 诊断 / 连接
-- `App.awaui` 顶栏 8 个导航 pill、运行控制条、视图切换（目前是迁移基线页）
-- 配置/定时写回（`PATCH /config`、`PUT /schedule`）、会话重生成确认弹窗、诊断快照查看
+视图与外壳：
+- `Views/` 8 视图：总览 / 账号 / 日志 / 历史 / 配置 / 定时 / 诊断 / 连接（读 `AppServices.Store`）
+- `App.awaui`：品牌 + 8 导航 pill + 账号上下文 + SSE 指示 + 主题切换 + 运行控制条（状态徽章/进度/时长/开始/停止/重启/刷新）
+- 配置页 `GET /config`（JsonNode）渲染关键字段并 `PATCH` 写回；定时页 `/schedule` + `PUT` 写回（不可写时禁用）
+- 会话重生成确认弹窗、诊断快照列表 + 文件下载 URL、日志等级筛选/搜索、账号/历史折叠、主题/离线/空状态
 
 ## 目录
 ```
 RewardsApp.csproj        AwAUI 工程 + NativeAOT 配置（net10.0）
 Program.cs               入口/组合根 + Application（主窗口）
-App.awaui                根组件（迁移基线，含状态卡）
+App.awaui                根组件：顶栏导航 pill + 运行控制条 + 8 视图切换 + Toast
+App.awaui.cs             根组件代码后台（导航项 / 运行态辅助）
 Models.cs                Control API DTO + 源生成 JSON
 Services/                API 客户端 / SSE / 后端托管 / 状态仓库 / 配置
+Views/                   8 个视图组件（总览/账号/日志/历史/配置/定时/诊断/连接）
 Styles/app.css           设计 token + 组件样式
-docs/SPEC-frontend.md    （可选）前端 8 视图实现规格
-docs/SPEC-control-api.md （可选）Control API 集成规格
 ```
 
 ## 构建

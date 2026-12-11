@@ -1,0 +1,141 @@
+@* 总览：积分 hero、连续天数、KPI、最近运行、快捷操作。 *@
+<div class="bento">
+    <div class="card hero-tile s7 card-col">
+        <div class="row" style="justify-content:space-between;align-items:flex-start;">
+            <div class="brand-col">
+                <text class="hero-title">当前积分余额</text>
+                <text class="hero-big">@Fmt.Num(P?.Balance)</text>
+            </div>
+            <div class="@Fmt.StateClass(RunState)"><span class="led"></span><text>@Fmt.StateLabel(RunState)</text></div>
+        </div>
+        <div class="cap-row">
+            <div class="asset"><text>本次收集</text><text style="font-size:16px;font-weight:700;">@Fmt.Signed(RunCollected)</text></div>
+            <div class="asset"><text>今日累计</text><text style="font-size:16px;font-weight:700;">@Fmt.Signed(P?.Collected)</text></div>
+        </div>
+        <div class="progress"><div class="bar pg-green" style="width:@(ProgressPct)%"></div></div>
+        <div class="row" style="justify-content:space-between;">
+            <text class="sub">账号进度</text>
+            <text class="sub">@Seen / @Total</text>
+        </div>
+        <div class="divider"></div>
+        <div class="row">
+            <div class="btn btn-primary @(CanStart ? "" : "disabled")" @onclick="Start"><text>开始运行</text></div>
+            <div class="btn @(CanStart ? "" : "disabled")" @onclick="Restart"><text>重启</text></div>
+            <div class="btn btn-ghost" @onclick="GoLogs"><text>查看日志</text></div>
+        </div>
+    </div>
+
+    <div class="card streak-tile s5 card-col">
+        <div class="row" style="justify-content:space-between;">
+            <text class="section-title">连续天数</text>
+            <div class="streak-flame"><text style="font-weight:800;">★</text></div>
+        </div>
+        @if (Streak is null)
+        {
+            <text class="muted">暂未获取连续任务信息</text>
+        }
+        else
+        {
+            <div class="row" style="align-items:baseline;gap:8px;">
+                <text class="streak-num">@Streak!.CurrentDay</text>
+                <text class="streak-unit">/ @Streak!.TotalDays 天</text>
+            </div>
+            <text class="sub">@(Streak!.Label ?? Streak!.Partner)</text>
+            <div class="day-stamps">
+                @for (int i = 1; i <= Math.Min(Streak!.TotalDays <= 0 ? 7 : Streak!.TotalDays, 7); i++)
+                {
+                    <div @key="i" class="day-stamp @(i <= Streak!.CurrentDay ? "" : "off")"><text>@i</text></div>
+                }
+            </div>
+        }
+    </div>
+
+    <div class="card kpi s3"><text class="kpi-label">已收集积分</text><text class="kpi-num">@Fmt.Signed(TotalCollected)</text><text class="kpi-sub">历史累计</text></div>
+    <div class="card kpi s3"><text class="kpi-label">账号数</text><text class="kpi-num">@Accs.Count</text><text class="kpi-sub">已配置槽位</text></div>
+    <div class="card kpi s3"><text class="kpi-label">运行次数</text><text class="kpi-num">@Runs.Count</text><text class="kpi-sub">最近记录</text></div>
+    <div class="card kpi s3"><text class="kpi-label">成功率</text><text class="kpi-num">@SuccessRate</text><text class="kpi-sub">最近 10 次</text></div>
+
+    <div class="card s7 card-col">
+        <text class="section-title">最近运行</text>
+        @if (Runs.Count == 0)
+        {
+            <div class="empty"><text>暂无历史运行记录</text></div>
+        }
+        else
+        {
+            <div class="table">
+                <div class="thead">
+                    <text class="tcell" style="width:150px;">开始时间</text>
+                    <text class="tcell" style="width:96px;">状态</text>
+                    <text class="tcell" style="width:96px;">收集</text>
+                    <text class="tcell" style="width:70px;">账号</text>
+                    <text class="tcell">结束时间</text>
+                </div>
+                @foreach (var run in Runs.Take(6))
+                {
+                    <div class="trow" @key="RunKey(run)">
+                        <text class="tcell mono" style="width:150px;">@Fmt.DateShort(run.StartedAt)</text>
+                        <div class="tcell" style="width:96px;"><div class="@Fmt.StatusBadgeClass(run.Status)"><text>@Fmt.StatusLabel(run.Status)</text></div></div>
+                        <text class="tcell num" style="width:96px;">@Fmt.Signed(run.Collected)</text>
+                        <text class="tcell" style="width:70px;">@(run.Accounts?.Count ?? 0)</text>
+                        <text class="tcell">@Fmt.DateShort(run.EndedAt)</text>
+                    </div>
+                }
+            </div>
+        }
+    </div>
+
+    <div class="card s5 card-col">
+        <text class="section-title">连接概览</text>
+        <div class="kv"><text class="k">后端进程</text><text class="v">@AppServices.Store.BackendState.Value</text></div>
+        <div class="kv"><text class="k">SSE 连接</text><text class="v">@(AppServices.Store.Connected.Value ? "已连接" : "未连接")</text></div>
+        <div class="kv"><text class="k">运行状态</text><text class="v">@Fmt.StateLabel(RunState)</text></div>
+        <div class="kv"><text class="k">版本</text><text class="v">@(H?.Version ?? "—")</text></div>
+        <div class="kv"><text class="k">已运行时长</text><text class="v">@AppServices.Store.Elapsed.Value</text></div>
+        <div class="divider"></div>
+        <div class="row">
+            <div class="btn" @onclick="Refresh"><text>刷新全部</text></div>
+            <div class="btn btn-ghost" @onclick="GoConnections"><text>连接详情</text></div>
+        </div>
+    </div>
+</div>
+
+@code {
+    PointsDto? P => AppServices.Store.Points.Value;
+    StatusDto? S => AppServices.Store.Status.Value;
+    HealthDto? H => AppServices.Store.Health.Value;
+    List<AccountSlotDto> Accs => AppServices.Store.Accounts.Value;
+    List<RunHistoryDto> Runs => AppServices.Store.History.Value;
+
+    string RunState => S?.State ?? "idle";
+    bool CanStart => RunState == "idle" && !(S?.ShuttingDown ?? false);
+    double? RunCollected => S?.Run?.Collected;
+    double? TotalCollected => P?.Totals?.Collected ?? S?.Run?.Totals?.Collected;
+
+    int Seen => S?.Run?.AccountsSeen ?? P?.AccountsSeen ?? 0;
+    int Total => P?.AccountsTotal ?? (S?.Run?.Accounts?.Count is { } c && c > 0 ? c : Accs.Count);
+    int ProgressPct => UiHelp.PctInt(Seen, Total <= 0 ? Accs.Count : Total);
+
+    StreakDto? Streak => Accs.SelectMany(a => a.Streaks ?? new List<StreakDto>())
+        .OrderByDescending(x => x.CurrentDay).FirstOrDefault();
+
+    string SuccessRate
+    {
+        get
+        {
+            var runs = Runs;
+            if (runs.Count == 0) return "—";
+            int ok = 0, total = 0;
+            foreach (var r in runs.Take(10)) { total++; if (r.Status == "completed") ok++; }
+            return total == 0 ? "—" : ((int)Math.Round(100.0 * ok / total)).ToString() + "%";
+        }
+    }
+
+    static string RunKey(RunHistoryDto r) => r.RunId ?? (r.StartedAt ?? "?");
+
+    void Start() { if (CanStart) _ = AppServices.Store.StartRunAsync(); }
+    void Restart() { if (CanStart) _ = AppServices.Store.RestartRunAsync(); }
+    void Refresh() => _ = AppServices.Store.RefreshAllAsync();
+    void GoLogs() => AppServices.Store.View.Value = "logs";
+    void GoConnections() => AppServices.Store.View.Value = "connections";
+}

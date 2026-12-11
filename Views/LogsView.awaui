@@ -1,0 +1,86 @@
+@* 日志：等级筛选、搜索、SSE 实时追加、断线状态。 *@
+<div class="view-head">
+    <div class="brand-col">
+        <text class="view-title">日志</text>
+        <text class="view-sub">实时日志流（SSE 自动追加，断线自动重连）</text>
+    </div>
+</div>
+
+<div class="log-toolbar">
+    @foreach (var lv in Levels)
+    {
+        <div @key="lv.Key" class="chip @(_level.Value == lv.Key ? "active" : "")" @onclick="() => _level.Value = lv.Key"><text>@lv.Label</text></div>
+    }
+    <input class="input" style="width:260px;margin-left:auto;" placeholder="搜索日志…" @bind="_search" />
+    <div class="badge b-skip"><text>@Filtered.Count 条</text></div>
+</div>
+
+<div class="log-shell">
+    <div class="log-head">
+        <span class="dot" style="background-color:@(AppServices.Store.Connected.Value ? "var(--green-fill)" : "var(--red-fill)")"></span>
+        <text>@(AppServices.Store.Connected.Value ? "实时连接" : "已断开")</text>
+        <text class="muted" style="margin-left:auto;">最新 ID @AppServices.Store.LatestLogId.Value</text>
+    </div>
+    <div class="log-scroll">
+        @if (Filtered.Count == 0)
+        {
+            <div class="empty"><text>暂无日志</text></div>
+        }
+        else
+        {
+            @foreach (var log in Filtered)
+            {
+                <div @key="log.Id" class="@Fmt.RowClass(log.Level)">
+                    <text class="log-ts">@Fmt.TimeShort(log.Ts)</text>
+                    <text class="@Fmt.LevelClass(log.Level)">@log.Level</text>
+                    <text class="log-user">@(log.User ?? "—")</text>
+                    <span class="mod-tag">@(log.Platform ?? log.Source ?? "—")</span>
+                    <text class="term">@(string.IsNullOrEmpty(log.Title) ? log.Message : log.Title + " · " + log.Message)</text>
+                </div>
+            }
+        }
+    </div>
+</div>
+
+@code {
+    sealed record LevelOption(string Key, string Label);
+
+    static readonly IReadOnlyList<LevelOption> Levels = new List<LevelOption>
+    {
+        new("all", "全部"), new("debug", "调试"), new("info", "信息"), new("warn", "警告"), new("error", "错误"),
+    };
+
+    readonly State<string> _level = new("all");
+    readonly State<string> _search = new("");
+
+    List<LogEntryDto> Logs => AppServices.Store.Logs.Value;
+
+    List<LogEntryDto> Filtered
+    {
+        get
+        {
+            string q = (_search.Value ?? "").Trim();
+            string minLevel = _level.Value;
+            var outList = new List<LogEntryDto>();
+            foreach (var log in Logs)
+            {
+                if (minLevel != "all" && Rank(log.Level) < Rank(minLevel)) continue;
+                if (q.Length > 0
+                    && log.Message.IndexOf(q, StringComparison.OrdinalIgnoreCase) < 0
+                    && (log.Title ?? "").IndexOf(q, StringComparison.OrdinalIgnoreCase) < 0
+                    && (log.User ?? "").IndexOf(q, StringComparison.OrdinalIgnoreCase) < 0) continue;
+                outList.Add(log);
+            }
+            return outList;
+        }
+    }
+
+    static int Rank(string? level) => level switch
+    {
+        "debug" => 0,
+        "info" => 1,
+        "warn" => 2,
+        "error" => 3,
+        _ => 1,
+    };
+}

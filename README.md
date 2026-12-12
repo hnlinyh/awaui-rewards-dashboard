@@ -5,7 +5,7 @@
 UI 用 [AwAUI](https://awaui.com) 纯 C# 自绘（`.awaui` 声明式组件，构建期编译为 C#，无 WebView、零运行时反射），
 后端用 Node 进程托管，应用通过 HTTP + SSE 连接 Control API。
 
-> 状态：**已完成**。核心服务层 + 8 个视图 + 顶栏/运行控制条 + 真实 Control API/SSE 接入均已实现。
+> 状态：**已完成**。核心服务层 + 7 个视图 + 顶栏/运行控制条 + 真实 Control API/SSE 接入均已实现。
 
 ## 技术栈
 - .NET 10 + AwAUI 0.2.4（`AwAUI` 元包 + `AwAUI.Markup` 源生成器 + `AwAUI.Desktop.Windows`）
@@ -13,32 +13,42 @@ UI 用 [AwAUI](https://awaui.com) 纯 C# 自绘（`.awaui` 声明式组件，构
 - 后端：Node ≥ 24 的 Control API（`127.0.0.1:3010`，Token 鉴权，SSE `/events`）
 
 ## 当前进度
-全部完成：**8 个视图 + 顶栏导航 + 运行控制条 + 真实 Control API 接入**。
+全部完成：**7 个视图 + 顶栏导航 + 运行控制条 + 真实 Control API 接入**。
 
 服务层（`Services/`）：
-- `ControlApiClient`：28 个端点的强类型 HTTP 封装（Token、camelCase、源生成 JSON、`GET /config` ETag）
+- `ControlApiClient`：Control API 的强类型 HTTP 封装（Token、camelCase、源生成 JSON、`GET /config` ETag；不含本机不支持的 `/schedule`）
 - `SseClient`：`/events` SSE 订阅，事件回调 + 断线重连 + `Last-Event-ID`
 - `BackendHost`：托管 `node dist/control-api/server.js`，解析 `__API_READY__`，优雅关闭
-- `DashboardStore`：集中状态 + 轮询 + SSE 归并 + 运行控制 + Toast；连不上后端时回退演示数据并提示
+- `DashboardStore`：集中状态 + 轮询 + SSE 归并 + 运行控制 + Toast；连不上后端时回退演示数据并提示，恢复后自动补拉全量数据（全量刷新排队执行，不会被轮询丢弃）
 - `Models.cs`：Control API 全部 DTO（源生成 `JsonSerializerContext`，NativeAOT 安全）
+- **线程约定**：`AppServices.Store` 的 `State` 创建于 UI 调度器就绪之前，所以由根组件 `App.OnMount()` 先设置 `Reactive.DefaultDispatcher`、再调用 `AppServices.Start()` 启动时钟 / 轮询 / SSE。不要在根组件挂载前启动 Store 或写 `State`——否则状态传播会跑在后台线程上并与 UI 线程竞争组件重建队列，可能让界面永久停在旧帧（点击有处理但不重绘）
 
 视图与外壳：
-- `Views/` 8 视图：总览 / 账号 / 日志 / 历史 / 配置 / 定时 / 诊断 / 连接（读 `AppServices.Store`）
-- `App.awaui`：品牌 + 8 导航 pill + 账号上下文 + SSE 指示 + 主题切换 + 运行控制条（状态徽章/进度/时长/开始/停止/重启/刷新）
-- 配置页 `GET /config`（JsonNode）渲染关键字段并 `PATCH` 写回；定时页 `/schedule` + `PUT` 写回（不可写时禁用）
-- 会话重生成确认弹窗、诊断快照列表 + 文件下载 URL、日志等级筛选/搜索、账号/历史折叠、主题/离线/空状态
-- 账号页可**添加 / 编辑 / 删除账号**：表单写入后端 `.env`（`ACCOUNT_N_*`，权限 600、原子写入并留 `.bak`），保存后自动重启托管的 Node 后端使新凭据生效（运行进行中则提示手动重启；外部实例无法接管则提示重启）
+- 版面按设计稿（`index.html`）逐块移植：同一套 DOM 结构与样式表（`Styles/app.css`），总览是 5+4+3 / 8+4 / 12 的 bento 栅格，其余各页的卡片、表格列宽、行高都与设计稿一致
+- `Views/` 7 视图：总览 / 账号 / 日志 / 历史 / 配置 / 诊断 / 连接（读 `AppServices.Store`）。设计稿里的「定时」页**有意不做**：后端的调度器只支持 Docker cron 部署，在本机 `GET /schedule` 回报 `supported:false`，保存必定失败
+- **只放后端真支持的控件**：后端没有的功能不做控件，点了只弹提示的「假按钮」一律不做；后端有而界面原先没接通的（按账号启动、批量执行、快照下载）已接通
+- 顶栏账号下拉 + 「开始」= 只运行所选账号（`POST /start` 的 `accountIndex`）；账号页勾选 + 「批量执行」= 运行所选账号（`excludedAccountIndexes`，排除未勾选的）；「全选」作用于当前筛选出的账号
+- `App.awaui`：品牌 + 7 导航 pill + 账号上下文 + SSE 指示 + 主题切换 + 运行控制条（状态徽章 / 当前账号 / 进度 / 时长 / 开始 / 停止 / 刷新状态）
+- 配置页：字段全部是后端 `config.json` 的真实键，`PATCH /config` 写回（带 ETag）；「均衡」预设 = 后端 `config.example.json` 的取值
+- 诊断页：故障快照的缩略图与灯箱显示后端的 `screenshot.png`（取回字节后以 data URI 内嵌——AwAUI 的图片不能直接用 http 地址），「下载」把该快照的文件存到「下载\快照名\」
+- 会话重生成确认弹窗、日志等级 / 模块筛选与搜索、历史运行记录展开明细（取自后端历史记录里的搜索进度与任务结果）、主题 / 离线 / 空状态
+- 账号页可**添加 / 编辑 / 删除账号**：表单写入后端 `.env`（`ACCOUNT_N_*`，原子写入并留 `.bak`），保存后自动重启托管的 Node 后端使新凭据生效（运行进行中则提示手动重启；外部实例无法接管则提示重启）
+
+AwAUI 移植要点（与浏览器行为不同、代码里有注释的地方）：事件处理函数必须写 `State`（改普通字段不会重绘）；`<img>` 只认 `data:` / 本地文件；动态 SVG 的 `<text>` 需要带 `TextRenderer` 的解析选项（文字引擎在组件挂载后从 `Root.TextEngine` 取），`stroke-dashoffset` 方向与浏览器相反；纵向自适应高度的 flex 里 `flex:1` 会塌成 0，要用 `flex:1 1 auto`；吸顶容器的高度不会随后出现的子元素重算。
 
 ## 目录
 ```
 RewardsApp.csproj        AwAUI 工程 + NativeAOT 配置（net10.0）
 Program.cs               入口/组合根 + Application（主窗口）
-App.awaui                根组件：顶栏导航 pill + 运行控制条 + 8 视图切换 + Toast
-App.awaui.cs             根组件代码后台（导航项 / 运行态辅助）
+App.awaui                根组件：顶栏导航 pill + 运行控制条 + 7 视图切换 + 弹窗/灯箱 + Toast
+App.awaui.cs             根组件代码后台（导航项 / 账号上下文 / 运行控制）
 Models.cs                Control API DTO + 源生成 JSON
-Services/                API 客户端 / SSE / 后端托管 / 状态仓库 / 配置
-Views/                   8 个视图组件（总览/账号/日志/历史/配置/定时/诊断/连接）
-Styles/app.css           设计 token + 组件样式
+Services/                API 客户端 / SSE / 后端托管 / 状态仓库 / 配置 / 账号 .env 读写
+Views/                   7 个视图组件（总览/账号/日志/历史/配置/诊断/连接）
+Views/Icon.awaui         图标组件（由 tools/gen-icon.js 从设计稿的 symbol 表生成，勿手改）
+Views/*.cs               视图的纯函数辅助：总览投影与圆环 SVG、账号表模型、历史柱状图、通用格式化
+tools/gen-icon.js        图标生成脚本：node tools/gen-icon.js <设计稿 index.html> Views/Icon.awaui
+Styles/app.css           设计 token + 组件样式（设计稿样式表的完整移植，含夜间主题）
 ```
 
 ## 构建
@@ -57,6 +67,7 @@ dotnet build         # 编译（.awaui 由源生成器编译）
    ```bash
    export REWARDS_API_TOKEN=<你的 API_TOKEN>
    # 可选：REWARDS_API_HOST / REWARDS_API_PORT / REWARDS_BACKEND_DIR / REWARDS_NODE
+   # 调试用：REWARDS_VIEW=<视图 id> 指定启动时打开的页面，REWARDS_THEME=dark 以夜间模式启动
    ```
 3. 运行应用；若 `127.0.0.1:3010` 已有实例则直接连接，否则应用会拉起 `node dist/control-api/server.js`。
 
@@ -75,6 +86,15 @@ dotnet publish -c Release -r win-x64 -p:PublishAot=false -p:SelfContained=true -
 产物示例：`artifacts/RewardsApp-win-x64.zip`（含 `RewardsApp.exe` / `node.exe` / `backend/` / `启动.bat` / `使用说明.txt`）。
 
 > 注：`PublishAot=true`（单文件 NativeAOT）需在 Windows + MSVC 上执行；Linux 交叉发布请用上面的自包含（非 AOT）方式。
+
+### 后端依赖必须在目标平台安装
+.NET 程序可以在 Linux 上交叉发布，但 `backend/node_modules` **不能跨平台复用**：`impit` 的原生绑定是按平台预编译的，Linux 上 `npm ci` 装出来的目录带到 Windows 后，发起运行会报 `impit couldn't load native bindings`。已有的 Linux 依赖目录在 Windows 上补齐即可（版本需与 `impit` 一致；`--no-save` 不改 `package.json` / lock）：
+```bash
+cd backend
+npm install impit-win32-x64-msvc@0.14.8 --no-save --omit=dev   # 不加 --omit=dev 会把 devDependencies 也装进来
+npx patchright install chromium                               # 浏览器内核按平台下载到 %LOCALAPPDATA%\ms-playwright，不在包内
+```
+干净重装则用 `npm ci --omit=dev`，在哪个平台安装就带哪个平台的绑定。
 
 ## 安全
 - 仓库**不含**任何 Token/账号密钥；`API_TOKEN` 只通过环境变量注入。

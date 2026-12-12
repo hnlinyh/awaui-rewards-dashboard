@@ -65,7 +65,6 @@ public sealed class ControlApiClient : IDisposable
     public Task<AccountsResponseDto> GetAccountsAsync(CancellationToken ct = default) => GetAsync("accounts", AppJson.Default.AccountsResponseDto, ct);
     public Task<HistoryResponseDto> GetHistoryAsync(int limit = 20, CancellationToken ct = default) => GetAsync($"history?limit={limit}", AppJson.Default.HistoryResponseDto, ct);
     public Task<SessionsResponseDto> GetSessionsAsync(CancellationToken ct = default) => GetAsync("sessions", AppJson.Default.SessionsResponseDto, ct);
-    public Task<ScheduleDto> GetScheduleAsync(CancellationToken ct = default) => GetAsync("schedule", AppJson.Default.ScheduleDto, ct);
     public Task<DiagnosticsResponseDto> GetDiagnosticsAsync(CancellationToken ct = default) => GetAsync("diagnostics", AppJson.Default.DiagnosticsResponseDto, ct);
     public Task<ErrorsResponseDto> GetErrorsAsync(int limit = 100, bool warnings = true, CancellationToken ct = default)
         => GetAsync($"errors?limit={limit}&warnings={(warnings ? "true" : "false")}", AppJson.Default.ErrorsResponseDto, ct);
@@ -95,19 +94,22 @@ public sealed class ControlApiClient : IDisposable
         return JsonNode.Parse(text);
     }
 
+    /// <summary>取一个文件的原始字节（诊断快照的截图 / 错误 / 元数据 / HTML）；文件不存在返回 null，其他失败抛异常。</summary>
+    public async Task<byte[]?> GetFileBytesAsync(string path, CancellationToken ct = default)
+    {
+        using var resp = await _http.GetAsync(path, ct).ConfigureAwait(false);
+        if (resp.StatusCode == HttpStatusCode.NotFound) return null;
+        var body = await resp.Content.ReadAsByteArrayAsync(ct).ConfigureAwait(false);
+        if (!resp.IsSuccessStatusCode) throw new ControlApiException((int)resp.StatusCode, Encoding.UTF8.GetString(body));
+        return body;
+    }
+
     public async Task<(bool ok, string body)> PatchConfigAsync(JsonObject patch, string? etag, CancellationToken ct = default)
     {
         using var req = new HttpRequestMessage(HttpMethod.Patch, "config")
         { Content = new StringContent(patch.ToJsonString(), Encoding.UTF8, "application/json") };
         if (!string.IsNullOrEmpty(etag)) req.Headers.TryAddWithoutValidation("If-Match", etag);
         using var resp = await _http.SendAsync(req, ct).ConfigureAwait(false);
-        return (resp.IsSuccessStatusCode, await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false));
-    }
-
-    public async Task<(bool ok, string body)> PutScheduleAsync(JsonObject patch, CancellationToken ct = default)
-    {
-        using var resp = await _http.PutAsync("schedule",
-            new StringContent(patch.ToJsonString(), Encoding.UTF8, "application/json"), ct).ConfigureAwait(false);
         return (resp.IsSuccessStatusCode, await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false));
     }
 

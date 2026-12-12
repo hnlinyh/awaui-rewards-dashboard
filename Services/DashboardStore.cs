@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -42,6 +43,13 @@ public sealed class DashboardStore : IDisposable
     readonly BackendHost _backend;
     readonly SseClient _sse;
     readonly SemaphoreSlim _refreshGate = new(1, 1);
+    readonly object _refreshSync = new();
+    bool _refreshLoopActive;
+    TaskCompletionSource? _refreshFollowUp;
+    /// <summary>后端可达时是否还需要一次全量刷新：某轮全量刷新拿到 status 与 accounts 后清零，否则保持。</summary>
+    volatile bool _needsFullRefresh = true;
+    /// <summary>演示回退标记的本地镜像（State 跨线程写入会 post 到 dispatcher，不能立刻读回）。</summary>
+    volatile bool _demo;
     Timer? _pollTimer;
     Timer? _clockTimer;
 
@@ -59,8 +67,10 @@ public sealed class DashboardStore : IDisposable
     public ToastStore Toasts { get; } = new();
 
     // ---- UI 状态 ----
-    public State<string> View { get; } = new("overview");
-    public State<bool> Dark { get; } = new(false);
+    /// <summary>当前视图（overview / accounts / logs / history / config / diagnostics / connections）。</summary>
+    public State<string> View { get; } = new(InitialView());
+    /// <summary>夜间模式（默认日间；见 InitialDark）。</summary>
+    public State<bool> Dark { get; } = new(InitialDark());
     public State<bool> Connected { get; } = new(false);
     public State<string> BackendState { get; } = new("off");
     public State<string> AccountContext { get; } = new("all");
@@ -78,46 +88,68 @@ public sealed class DashboardStore : IDisposable
     public State<List<RunHistoryDto>> History { get; } = new(new List<RunHistoryDto>());
     public State<List<LogEntryDto>> Errors { get; } = new(new List<LogEntryDto>());
     public State<SessionsResponseDto?> Sessions { get; } = new((SessionsResponseDto?)null);
-    public State<ScheduleDto?> Schedule { get; } = new((ScheduleDto?)null);
     public State<JsonNode?> Config { get; } = new((JsonNode?)null);
     public State<JsonNode?> Plan { get; } = new((JsonNode?)null);
     public State<DiagnosticsResponseDto?> Diagnostics { get; } = new((DiagnosticsResponseDto?)null);
     public State<string?> ConfigEtag { get; } = new((string?)null);
     public State<long> LatestLogId { get; } = new(0);
+    /// <summary>最新一条日志的时间（ISO），用于显示“最近活动 N 前”。</summary>
+    public State<string?> LastLogAt { get; } = new((string?)null);
+    /// <summary>后端日志宣告的等待截止时间与说明（搜索 / 阅读 / 任务 / 账号之间的间隔）；null 表示当前没有已知等待。</summary>
+    public State<DateTimeOffset?> WaitUntil { get; } = new((DateTimeOffset?)null);
+    public State<string> WaitLabel { get; } = new("");
+    /// <summary>最近一次“测试延迟”实测的 GET /health 往返毫秒数（null 表示尚未测量）。</summary>
+    public State<double?> LatencyMs { get; } = new((double?)null);
+    /// <summary>诊断页请求为某个账号槽位打开“会话重生成”弹窗（弹窗由根组件渲染）；-1 表示全部账号，0 表示没有待处理的请求。</summary>
+    public State<int> RegenRequest { get; } = new(0);
+    /// <summary>诊断页请求在灯箱里查看的快照目录名（灯箱由根组件渲染）；空串表示关闭。</summary>
+    public State<string> LightboxRequest { get; } = new("");
+
+    /// <summary>起始视图：环境变量 REWARDS_VIEW 指定（用于直接打开到某一页核对排版），缺省总览。</summary>
+    static string InitialView()
+    {
+        var v = Environment.GetEnvironmentVariable("REWARDS_VIEW");
+        return v is "accounts" or "logs" or "history" or "config" or "diagnostics" or "connections" ? v! : "overview";
+    }
+
+    /// <summary>初始主题：环境变量 REWARDS_THEME=dark 时为夜间，其余一律日间。</summary>
+    static bool InitialDark() =>
+        string.Equals(Environment.GetEnvironmentVariable("REWARDS_THEME"), "dark", StringComparison.OrdinalIgnoreCase);
 
     public string RunState => Status.Value?.State ?? "idle";
     public bool IsRunning => RunState is "running" or "starting" or "stopping";
 
-    public void Start()
-    {
-        _pollTimer = new Timer(async _ => await SafeRefreshLiveAsync().ConfigureAwait(false), null, 3000, 5000);
-        _clockTimer = new Timer(_ => TickClock(), null, 0, 1000);
-    }
+    public void Start() => _clockTimer = new Timer(_ => TickClock(), null, 0, 1000);
+
+    /// <summary>轮询在首次全量刷新（或演示回退）之后再启动，不和首屏抢刷新锁。</summary>
+    void StartPolling() => _pollTimer ??= new Timer(async _ => await SafeRefreshLiveAsync().ConfigureAwait(false), null, 3000, 5000);
 
     public async Task InitializeAsync()
     {
         Start();
+
+        // GET / 不在这里请求：本应用自己拉起后端时，此刻端口还没人监听，失败后不会再重试。
+        // 根信息随下面的全量刷新一起取（RefreshCoreAsync）。
+        await _backend.EnsureStartedAsync().ConfigureAwait(false);
         try
         {
-            Root.Value = await _api.GetRootAsync().ConfigureAwait(false);
+            if (_backend.State is "ready" or "external")
+            {
+                _sse.Start(100);
+                await RefreshAllAsync().ConfigureAwait(false);
+            }
+            else
+            {
+                LoadDemoData();
+                _demo = true;
+                Demo.Value = true;
+                Toasts.Show("后端不可用：已回退到演示数据", "warn");
+            }
         }
-        catch { /* backend may still be starting */ }
-
-        await _backend.EnsureStartedAsync().ConfigureAwait(false);
-        if (_backend.State is "ready" or "external")
-        {
-            _sse.Start(100);
-            await RefreshAllAsync().ConfigureAwait(false);
-        }
-        else
-        {
-            LoadDemoData();
-            Demo.Value = true;
-            Toasts.Show("后端不可用：已回退到演示数据", "warn");
-        }
+        finally { StartPolling(); }
     }
 
-    /// <summary>后端不可用时填充有代表性的演示数据，使 8 个视图仍可浏览。</summary>
+    /// <summary>后端不可用时填充有代表性的演示数据，使 7 个视图仍可浏览。</summary>
     void LoadDemoData()
     {
         var now = DateTimeOffset.UtcNow;
@@ -219,7 +251,6 @@ public sealed class DashboardStore : IDisposable
                 new() { Email = "alex@example.com", Platform = "mobile", UpdatedAt = now.AddHours(-3).ToString("o"), HasStorageState = true, HasFingerprint = true, CookieCount = 38 },
             },
         };
-        Schedule.Value = new ScheduleDto { Enabled = false, Cron = "0 7 * * *", SkipIfRunning = true, ExcludedAccountIndexes = new List<int>(), UpdatedAt = now.AddDays(-1).ToString("o"), Timezone = "UTC", Source = "override", Supported = true, Backend = "docker-cron", Writable = true };
         var cfg = new JsonObject
         {
             ["clusters"] = 1,
@@ -235,7 +266,12 @@ public sealed class DashboardStore : IDisposable
                 ["doAppPromotions"] = true, ["doDesktopSearch"] = true, ["doMobileSearch"] = true, ["doBonusSearches"] = false,
                 ["doDailyCheckIn"] = true, ["doReadToEarn"] = true, ["doActivateSearchPerk"] = true, ["doVisualSearch"] = false,
             },
-            ["searchSettings"] = new JsonObject { ["maxSearchOnBingAttempts"] = 3, ["maxBonusSearches"] = 110, ["searchResultVisitTime"] = "20sec", ["useAccountLocale"] = true, ["runOnZeroPoints"] = false },
+            ["searchSettings"] = new JsonObject
+            {
+                ["maxSearchOnBingAttempts"] = 3, ["maxBonusSearches"] = 110, ["searchResultVisitTime"] = "20sec", ["useAccountLocale"] = true, ["runOnZeroPoints"] = false,
+                ["searchDelay"] = new JsonObject { ["min"] = "6min", ["max"] = "12min" },
+                ["readDelay"] = new JsonObject { ["min"] = "6min", ["max"] = "11min" },
+            },
             ["experimental"] = new JsonObject { ["edgeBrowsing"] = false },
         };
         Config.Value = new JsonObject { ["path"] = "config/config.json", ["redacted"] = true, ["config"] = cfg, ["revision"] = "demo-rev-1" };
@@ -267,37 +303,89 @@ public sealed class DashboardStore : IDisposable
 
     async Task SafeRefreshLiveAsync()
     {
+        // 轮询只试探：拿不到刷新锁就放弃这一拍（5 秒后再来），绝不排队。
+        // 这样正在等锁的全量刷新一定排在轮询前面，不会被轮询饿死。
         if (!await _refreshGate.WaitAsync(0).ConfigureAwait(false)) return;
-        bool recovered = false;
+        bool reachable = false;
         try
         {
-            try { Status.Value = await _api.GetStatusAsync().ConfigureAwait(false); recovered = true; } catch { }
+            try { Status.Value = await _api.GetStatusAsync().ConfigureAwait(false); reachable = true; } catch { }
             try { Points.Value = await _api.GetPointsAsync().ConfigureAwait(false); } catch { }
             try { Health.Value = await _api.GetHealthAsync().ConfigureAwait(false); } catch { }
         }
         finally { _refreshGate.Release(); }
 
-        if (recovered && Demo.Value)
+        // 轮询不拉账号等全量数据：后端可达但全量刷新还没成功过（首刷被拖垮 / 演示回退后恢复）就补一次。
+        if (reachable && _needsFullRefresh) await RefreshAllAsync().ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// 全量刷新，绝不静默丢弃：刷新锁被轮询占用时异步排队等待（不阻塞 UI 线程）；
+    /// 刷新进行中到达的多次请求合并为其后的一轮。返回的任务在满足本次请求的那一轮刷新结束后完成。
+    /// </summary>
+    public Task RefreshAllAsync()
+    {
+        lock (_refreshSync)
         {
-            Demo.Value = false;
-            Toasts.Show("已连接到 Control API，切换为实时数据", "ok");
-            await RefreshAllAsync().ConfigureAwait(false);
+            if (_refreshLoopActive)
+            {
+                _refreshFollowUp ??= new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                return _refreshFollowUp.Task;
+            }
+            _refreshLoopActive = true;
+        }
+        return RefreshLoopAsync();
+    }
+
+    async Task RefreshLoopAsync()
+    {
+        try
+        {
+            while (true)
+            {
+                TaskCompletionSource? followUp;
+                lock (_refreshSync) { followUp = _refreshFollowUp; _refreshFollowUp = null; }
+                await RefreshCoreAsync().ConfigureAwait(false);
+                followUp?.TrySetResult();
+
+                // 全量数据真正拿到后才退出演示模式，而不是后端刚能应答 status 就退出。
+                if (!_needsFullRefresh && _demo)
+                {
+                    _demo = false;
+                    Demo.Value = false;
+                    Toasts.Show("已连接到 Control API，切换为实时数据", "ok");
+                }
+
+                lock (_refreshSync)
+                {
+                    if (_refreshFollowUp is null) { _refreshLoopActive = false; return; }
+                }
+            }
+        }
+        catch (ObjectDisposedException) { /* 应用正在退出 */ }
+        finally
+        {
+            // 兜底：刷新意外中断时也不要让后续请求永远挂起
+            TaskCompletionSource? orphan;
+            lock (_refreshSync) { orphan = _refreshFollowUp; _refreshFollowUp = null; _refreshLoopActive = false; }
+            orphan?.TrySetResult();
         }
     }
 
-    public async Task RefreshAllAsync()
+    /// <summary>等轮询释放刷新锁后依次拉取全部端点；status 与 accounts 都拿到才算成功。</summary>
+    async Task RefreshCoreAsync()
     {
-        if (!await _refreshGate.WaitAsync(0).ConfigureAwait(false)) return;
+        await _refreshGate.WaitAsync().ConfigureAwait(false);
         try
         {
-            await Run("status", async () => Status.Value = await _api.GetStatusAsync());
+            bool statusOk = await Run("status", async () => Status.Value = await _api.GetStatusAsync());
+            await Run("root", async () => Root.Value = await _api.GetRootAsync());
             await Run("points", async () => Points.Value = await _api.GetPointsAsync());
             await Run("health", async () => Health.Value = await _api.GetHealthAsync());
-            await Run("accounts", async () => Accounts.Value = (await _api.GetAccountsAsync()).Accounts ?? new());
+            bool accountsOk = await Run("accounts", async () => Accounts.Value = (await _api.GetAccountsAsync()).Accounts ?? new());
             await Run("history", async () => History.Value = (await _api.GetHistoryAsync()).Runs ?? new());
             await Run("errors", async () => Errors.Value = (await _api.GetErrorsAsync()).Errors ?? new());
             await Run("sessions", async () => Sessions.Value = await _api.GetSessionsAsync());
-            await Run("schedule", async () => Schedule.Value = await _api.GetScheduleAsync());
             await Run("config", async () =>
             {
                 Config.Value = await _api.GetConfigAsync();
@@ -308,16 +396,19 @@ public sealed class DashboardStore : IDisposable
             await Run("logs", async () =>
             {
                 var r = await _api.GetLogsAsync(300);
-                Logs.Value = r.Logs ?? new();
+                var logs = r.Logs ?? new();
+                Logs.Value = logs;
                 LatestLogId.Value = r.LatestLogId;
+                TrackLatest(logs.LastOrDefault());
             });
+            _needsFullRefresh = !(statusOk && accountsOk);
         }
         finally { _refreshGate.Release(); }
     }
 
-    static async Task Run(string _, Func<Task> action)
+    static async Task<bool> Run(string _, Func<Task> action)
     {
-        try { await action().ConfigureAwait(false); } catch { }
+        try { await action().ConfigureAwait(false); return true; } catch { return false; }
     }
 
     void OnSseEvent(string name, string data)
@@ -342,6 +433,7 @@ public sealed class DashboardStore : IDisposable
                             return next;
                         });
                         if (entry.Id > LatestLogId.Value) LatestLogId.Value = entry.Id;
+                        TrackLatest(entry);
                         break;
                     }
                 case "exit":
@@ -355,6 +447,63 @@ public sealed class DashboardStore : IDisposable
             }
         }
         catch { }
+    }
+
+    // ---- 等待跟踪 ----
+
+    /// <summary>用最新一条日志更新“最近活动时间”和等待状态。</summary>
+    void TrackLatest(LogEntryDto? entry)
+    {
+        if (entry is null) return;
+        LastLogAt.Value = entry.Ts;
+        TrackWait(entry);
+    }
+
+    /// <summary>
+    /// 后端在每次搜索 / 阅读 / 任务 / 账号之间会主动等待（由 searchDelay 等配置决定，可达十几分钟），期间不再输出日志。
+    /// 日志里的 waitMs=N 宣告了一次 N 毫秒的等待；等待状态只取决于最新一条日志——
+    /// 后续日志要么重新宣告一次等待，要么说明上一轮等待已经结束。
+    /// </summary>
+    void TrackWait(LogEntryDto entry)
+    {
+        if (TryGetWaitMs(entry.Message, out double ms) && ms > 0)
+        {
+            var start = DateTimeOffset.TryParse(entry.Ts, out var ts) ? ts : DateTimeOffset.UtcNow;
+            WaitLabel.Value = WaitName(entry);
+            WaitUntil.Value = start.AddMilliseconds(ms);
+            return;
+        }
+        if (WaitUntil.Value is not null)
+        {
+            WaitLabel.Value = "";
+            WaitUntil.Value = null;
+        }
+    }
+
+    /// <summary>取日志消息里 waitMs= 后的毫秒数。</summary>
+    static bool TryGetWaitMs(string? message, out double ms)
+    {
+        ms = 0;
+        const string key = "waitMs=";
+        if (message is null) return false;
+        int start = message.IndexOf(key, StringComparison.Ordinal);
+        if (start < 0) return false;
+        start += key.Length;
+        int end = start;
+        while (end < message.Length && char.IsAsciiDigit(message[end])) end++;
+        return end > start
+            && double.TryParse(message.AsSpan(start, end - start), NumberStyles.None, CultureInfo.InvariantCulture, out ms);
+    }
+
+    static string WaitName(LogEntryDto entry)
+    {
+        var m = entry.Message ?? "";
+        if (m.StartsWith("Waiting before next search", StringComparison.Ordinal)) return "等待下次搜索";
+        if (m.StartsWith("Waiting before next read report", StringComparison.Ordinal)) return "等待下次阅读";
+        if (m.StartsWith("Reading article", StringComparison.Ordinal)) return "阅读文章中";
+        if (m.StartsWith("Waiting before next task", StringComparison.Ordinal)) return "等待下个任务";
+        if (m.Contains("before starting the next account", StringComparison.Ordinal)) return "等待下个账号";
+        return entry.Title is { Length: > 0 } t ? "等待中 · " + t : "等待中";
     }
 
     // ---- 运行控制 ----
@@ -409,6 +558,48 @@ public sealed class DashboardStore : IDisposable
     public async Task RefreshSessionsAsync()
     {
         try { Sessions.Value = await _api.GetSessionsAsync().ConfigureAwait(false); } catch { }
+    }
+
+    /// <summary>实测一次 GET /health 的往返延迟，结果写入 <see cref="LatencyMs"/>；失败时 Toast 提示。</summary>
+    public async Task MeasureLatencyAsync()
+    {
+        try
+        {
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            var health = await _api.GetHealthAsync().ConfigureAwait(false);
+            sw.Stop();
+            LatencyMs.Value = sw.Elapsed.TotalMilliseconds;
+            Health.Value = health;
+            Toasts.Show("延迟 " + sw.Elapsed.TotalMilliseconds.ToString("F0") + " ms", "ok");
+        }
+        catch (Exception ex) { Toasts.Show("测延迟失败：" + ex.Message, "warn"); }
+    }
+
+    // ---- 诊断快照截图 ----
+    /// <summary>快照截图，键为快照名，值为 data URI；空串表示没有截图或取不到。
+    /// AwAUI 的图片只认 data: / 本地文件，直接给后端的 http 地址不会显示（带 Token 时也过不了鉴权），
+    /// 所以经接口取回字节后内嵌。</summary>
+    public State<Dictionary<string, string>> ShotImages { get; } = new(new Dictionary<string, string>());
+    readonly HashSet<string> _shotLoading = new();
+
+    /// <summary>取某张快照截图（已取过则不动）；缩略图与灯箱共用。</summary>
+    public async Task EnsureShotAsync(string name)
+    {
+        if (string.IsNullOrEmpty(name) || ShotImages.Value.ContainsKey(name)) return;
+        lock (_shotLoading) { if (!_shotLoading.Add(name)) return; }
+        try
+        {
+            var bytes = await _api.GetFileBytesAsync("diagnostics/" + Uri.EscapeDataString(name) + "/screenshot.png").ConfigureAwait(false);
+            SetShot(name, bytes is { Length: > 0 } b ? "data:image/png;base64," + Convert.ToBase64String(b) : "");
+        }
+        catch { SetShot(name, ""); }
+        finally { lock (_shotLoading) _shotLoading.Remove(name); }
+    }
+
+    void SetShot(string name, string uri)
+    {
+        var next = new Dictionary<string, string>(ShotImages.Value) { [name] = uri };
+        ShotImages.Value = next;
     }
 
     /// <summary>是否可管理账号（后端 .env 可达）。外部后端或演示模式也可能为 true，但写入后需其自行重启。</summary>
@@ -467,23 +658,6 @@ public sealed class DashboardStore : IDisposable
         catch (Exception ex) { Toasts.Show("保存失败：" + ex.Message, "warn"); return false; }
     }
 
-    public async Task<bool> SaveScheduleAsync(JsonObject body)
-    {
-        try
-        {
-            var (ok, text) = await _api.PutScheduleAsync(body).ConfigureAwait(false);
-            if (ok)
-            {
-                Toasts.Show("定时设置已保存", "ok");
-                Schedule.Value = await _api.GetScheduleAsync().ConfigureAwait(false);
-                return true;
-            }
-            Toasts.Show("定时保存失败：" + Shorten(text), "warn");
-            return false;
-        }
-        catch (Exception ex) { Toasts.Show("定时保存失败：" + ex.Message, "warn"); return false; }
-    }
-
     public async Task DeleteSessionAsync(string email)
     {
         try
@@ -521,6 +695,19 @@ public static class AppServices
         Store = new DashboardStore(Api, Backend, Sse);
     }
 
+    /// <summary>
+    /// 在 UI 线程上启动 Store（由根组件 OnMount 调用）。
+    /// State 只有在拿得到 dispatcher 时才会把跨线程写入切回 UI 线程；Initialize() 先于 UI 调度器执行，
+    /// Store 的 State 没有绑定 dispatcher，框架的 Reactive.DefaultDispatcher 也默认为空。不先补上它，
+    /// 时钟 / 轮询 / SSE 线程就会直接在后台线程传播状态并把组件塞进 UIRoot 的重建队列，
+    /// 与 UI 线程竞争后组件可能永久停在“已排队”——表现为界面定格在旧帧、点击无反应。
+    /// </summary>
+    public static void Start()
+    {
+        Reactive.DefaultDispatcher ??= Reactive.CurrentThreadDispatcher;
+        _ = Store.InitializeAsync();
+    }
+
     public static void Shutdown()
     {
         try { Sse.Dispose(); } catch { }
@@ -542,6 +729,17 @@ public static class Fmt
         if (seconds is not { } s || s < 0) return "—";
         var t = TimeSpan.FromSeconds(s);
         return t.TotalHours >= 1 ? $"{(int)t.TotalHours:00}:{t.Minutes:00}:{t.Seconds:00}" : $"{t.Minutes:00}:{t.Seconds:00}";
+    }
+
+    public static string Ago(string? iso)
+    {
+        if (string.IsNullOrEmpty(iso) || !DateTimeOffset.TryParse(iso, out var d)) return "—";
+        var span = DateTimeOffset.UtcNow - d;
+        if (span < TimeSpan.Zero) span = TimeSpan.Zero;
+        if (span.TotalSeconds < 5) return "刚刚";
+        if (span.TotalMinutes < 1) return (int)span.TotalSeconds + " 秒前";
+        if (span.TotalHours < 1) return (int)span.TotalMinutes + " 分钟前";
+        return (int)span.TotalHours + " 小时前";
     }
 
     public static string StateLabel(string? state) => state switch
@@ -604,6 +802,7 @@ public static class Fmt
         "failed" => "失败",
         "interrupted" => "中断",
         "cancelled" => "已取消",
+        "skipped" => "已跳过",
         "running" => "运行中",
         _ => "未知",
     };

@@ -50,4 +50,49 @@ public static class UiHelp
     }
 
     public static string Or(string? value, string fallback = "—") => string.IsNullOrEmpty(value) ? fallback : value!;
+
+    /// <summary>后端任务标识的中文名（与配置页“执行器”命名一致）；未知标识原样显示。</summary>
+    public static string ActivityLabel(string? activity) => activity switch
+    {
+        "doDailySet" => "每日任务集",
+        "doClaimBonusPoints" => "领取奖励分",
+        "doMorePromotions" => "更多促销",
+        "doPunchCards" => "打卡任务",
+        "punchcard-child" => "打卡任务子项",
+        "doAppPromotions" => "App 促销",
+        "app-data" => "App 数据",
+        "app-reward" => "App 奖励",
+        "doDesktopSearch" => "桌面搜索",
+        "desktop-search-quota" => "桌面搜索配额",
+        "doMobileSearch" => "移动搜索",
+        "mobile-search-quota" => "移动搜索配额",
+        "doBonusSearches" => "奖励搜索",
+        "search-on-bing" => "必应探索",
+        "doDailyCheckIn" or "daily-check-in" => "每日签到",
+        "doReadToEarn" or "read-to-earn" => "阅读赚取",
+        "doActivateSearchPerk" => "激活搜索特权",
+        "doVisualSearch" or "visual-search" => "视觉搜索",
+        "doEnsureStreakProtection" => "连续任务保护",
+        "doClaimReward" => "领取打卡奖励",
+        "url-reward" => "网站奖励",
+        "edge-browsing" => "Edge 浏览",
+        null or "" => "—",
+        var a => a,
+    };
+
+    public static string ActivityOutcome(string? category) => category switch
+    {
+        "completed" => "已完成",
+        "incomplete" => "未完成",
+        "unavailable" => "不可用",
+        "notApplicable" => "不适用",
+        _ => "—",
+    };
+
+    public static string ActivityClass(string? category) => category switch
+    {
+        "completed" => "badge b-green",
+        "incomplete" => "badge b-orange",
+        _ => "badge b-skip",
+    };
 }

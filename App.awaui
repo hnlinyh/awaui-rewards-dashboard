@@ -1,106 +1,193 @@
-@* 应用根：顶栏导航 pill + 运行控制条 + 8 视图切换 + Toast。数据全部来自 AppServices.Store。 *@
+@* 应用根：外壳（顶栏导航 + 运行控制条 + 7 视图切换）+ 会话重生成弹窗 + 快照灯箱 + Toast。数据全部来自 AppServices.Store。
+   原稿还有「定时」页，但后端的调度器只支持 Docker cron 部署，在本机回报 supported:false，所以整页不做。 *@
 <div class="app-root @(AppServices.Store.Dark.Value ? "theme-dark" : "")">
-    <div class="app">
-        <div class="app-head">
-            <div class="topbar">
-                <div class="brand">
-                    <div class="medal"><text class="medal-text">R</text></div>
-                    <div class="brand-col">
-                        <text class="brand-name">微软积分管家</text>
-                        <text class="brand-sub">Microsoft Rewards · AwAUI</text>
-                    </div>
-                </div>
-                <div class="pillnav">
-                    @foreach (var nav in NavItems)
-                    {
-                        <div @key="nav.Id" class="pill @(AppServices.Store.View.Value == nav.Id ? "active" : "")" @onclick="() => Go(nav.Id)">
-                            <span class="pill-ico">@nav.Glyph</span>
-                            <text>@nav.Label</text>
+    <div class="app-scroll" @ref="_scroll">
+        <div class="app">
+            <div class="app-head">
+                <div class="topbar">
+                    <div class="brand">
+                        <span class="medal">
+                            <svg class="medal-svg" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2 3 6v6c0 5 3.8 8.6 9 10 5.2-1.4 9-5 9-10V6l-9-4Z" opacity=".25"></path><path d="M12 6.5 8.5 8v3.2c0 2.4 1.6 4.1 3.5 4.9 1.9-.8 3.5-2.5 3.5-4.9V8L12 6.5Z"></path></svg>
+                        </span>
+                        <div class="brand-col">
+                            <text class="brand-name">微软积分管家</text>
+                            <text class="brand-sub">Microsoft Rewards · v5-china</text>
                         </div>
-                    }
+                    </div>
+                    <div class="pillnav">
+                        @foreach (var nav in NavItems)
+                        {
+                            <div @key="nav.Id" class="pill @(AppServices.Store.View.Value == nav.Id ? "active" : "")" @onclick="() => Go(nav.Id)">
+                                <Icon Name="@nav.Glyph" />
+                                <text>@nav.Label</text>
+                            </div>
+                        }
+                    </div>
+                    <div class="topbar-tools">
+                        <div class="field-pill select">
+                            <div class="select-trigger" @onclick="ToggleAccountMenu">
+                                <text>@AccountContextLabel</text>
+                                <Icon Name="chevron" Cls="select-caret" />
+                            </div>
+                            @if (AccountMenuOpen)
+                            {
+                                <div class="menu">
+                                    <div class="menu-item @(IsAccountContext("all") ? "active" : "")" @onclick="SelectAllAccounts"><text>全部账号 · @Accounts.Count</text></div>
+                                    @foreach (var acc in Accounts)
+                                    {
+                                        <div @key="acc.Index" class="menu-item @(IsAccountContext(acc.Email) ? "active" : "")" @onclick="() => SelectAccount(acc.Email)"><text>@acc.Email</text></div>
+                                    }
+                                </div>
+                            }
+                        </div>
+                        <div class="sse @(AppServices.Store.Connected.Value ? "" : "off")">
+                            <span class="dot"></span>
+                            <text>@(AppServices.Store.Connected.Value ? "实时连接" : "已断开")</text>
+                        </div>
+                        <div class="field-pill theme-toggle" @onclick="() => AppServices.Store.Dark.Value = !AppServices.Store.Dark.Value">
+                            <Icon Name="moon" Cls="tt-moon" />
+                            <Icon Name="sun" Cls="tt-sun" />
+                            <text>@(AppServices.Store.Dark.Value ? "日间" : "夜间")</text>
+                        </div>
+                    </div>
                 </div>
-                <div class="topbar-tools">
-                    <div class="field-pill">
-                        <span class="dot"></span>
-                        <text>@AccountContextText</text>
+
+                <div class="runbar">
+                    <div class="@Fmt.StateClass(RunState)">
+                        <span class="led"></span>
+                        <text>@Fmt.StateLabel(RunState)</text>
                     </div>
-                    <div class="sse @(AppServices.Store.Connected.Value ? "" : "off")">
-                        <span class="dot"></span>
-                        <text>@(AppServices.Store.Connected.Value ? "实时连接" : "已断开")</text>
+                    <div class="run-meta">
+                        <div class="run-stat"><text class="k">当前账号</text><text class="v">@CurrentAccountText</text></div>
+                        <div class="run-stat"><text class="k">进度</text><text class="v">@ProgressText</text></div>
+                        <div class="run-stat"><text class="k">已运行</text><text class="v mono">@AppServices.Store.Elapsed.Value</text></div>
+                        @if (CooldownActive)
+                        {
+                            <div class="cooldown"><Icon Name="clock" Style="--od-icon-size:15px" /><text>@CooldownText</text></div>
+                        }
                     </div>
-                    <div class="field-pill theme-toggle" @onclick="() => AppServices.Store.Dark.Value = !AppServices.Store.Dark.Value">
-                        <text>@(AppServices.Store.Dark.Value ? "日间" : "夜间")</text>
+                    <div class="run-actions">
+                        <div class="btn btn-primary @(CanStart ? "" : "disabled")" @onclick="() => OnStart()"><Icon Name="play" /><text>开始</text></div>
+                        <div class="btn btn-danger @(CanStop ? "" : "disabled")" @onclick="() => OnStop()"><Icon Name="stop" /><text>停止</text></div>
+                        <div class="btn" @onclick="() => _ = AppServices.Store.RefreshAllAsync()"><Icon Name="refresh" /><text>刷新状态</text></div>
                     </div>
                 </div>
             </div>
 
-            <div class="runbar">
-                <div class="@Fmt.StateClass(RunState)">
-                    <span class="led"></span>
-                    <text>@Fmt.StateLabel(RunState)</text>
+            @* 演示提示条放在吸顶头部之外：头部高度在吸顶布局里不会随后出现的子元素重算，放进去会压住下面的内容。 *@
+            @if (Demo)
+            {
+                <div class="demo-bar">
+                    <Icon Name="alert" />
+                    <text class="demo-text">离线演示数据：未连接到 Control API，界面显示示例数据。设置 REWARDS_API_TOKEN 并启动后端后将自动接入真实数据。</text>
                 </div>
-                <div class="run-meta">
-                    <div class="run-stat"><text class="k">当前账号</text><text class="v">@CurrentAccountText</text></div>
-                    <div class="run-stat"><text class="k">进度</text><text class="v">@ProgressText</text></div>
-                    <div class="run-stat"><text class="k">已运行</text><text class="v">@AppServices.Store.Elapsed.Value</text></div>
-                    <div class="run-stat"><text class="k">操作</text><text class="v">@OperationText</text></div>
-                </div>
-                <div class="run-actions">
-                    <div class="btn btn-primary @(CanStart ? "" : "disabled")" @onclick="() => OnStart()"><text>开始</text></div>
-                    <div class="btn btn-danger @(CanStop ? "" : "disabled")" @onclick="() => OnStop()"><text>停止</text></div>
-                    <div class="btn @(CanStart ? "" : "disabled")" @onclick="() => OnRestart()"><text>重启</text></div>
-                    <div class="btn" @onclick="() => _ = AppServices.Store.RefreshAllAsync()"><text>刷新</text></div>
-                </div>
+            }
+
+            <div class="main">
+                @if (AppServices.Store.View.Value == "overview")
+                {
+                    <OverviewView />
+                }
+                else if (AppServices.Store.View.Value == "accounts")
+                {
+                    <AccountsView />
+                }
+                else if (AppServices.Store.View.Value == "logs")
+                {
+                    <LogsView />
+                }
+                else if (AppServices.Store.View.Value == "history")
+                {
+                    <HistoryView />
+                }
+                else if (AppServices.Store.View.Value == "config")
+                {
+                    <ConfigView />
+                }
+                else if (AppServices.Store.View.Value == "diagnostics")
+                {
+                    <DiagnosticsView />
+                }
+                else
+                {
+                    <ConnectionsView />
+                }
             </div>
-
-            @if (AppServices.Store.Demo.Value)
-            {
-                <div class="card" style="margin-top:12px;background-color:var(--orange-soft);border-color:rgba(255,149,0,.4);padding:10px 16px;">
-                    <text style="color:var(--orange-ink);font-weight:700;">离线演示数据：未连接到 Control API，界面显示示例数据。设置 REWARDS_API_TOKEN 并启动后端后将自动接入真实数据。</text>
-                </div>
-            }
-        </div>
-
-        <div class="content">
-            @if (AppServices.Store.View.Value == "overview")
-            {
-                <OverviewView />
-            }
-            else if (AppServices.Store.View.Value == "accounts")
-            {
-                <AccountsView />
-            }
-            else if (AppServices.Store.View.Value == "logs")
-            {
-                <LogsView />
-            }
-            else if (AppServices.Store.View.Value == "history")
-            {
-                <HistoryView />
-            }
-            else if (AppServices.Store.View.Value == "config")
-            {
-                <ConfigView />
-            }
-            else if (AppServices.Store.View.Value == "schedule")
-            {
-                <ScheduleView />
-            }
-            else if (AppServices.Store.View.Value == "diagnostics")
-            {
-                <DiagnosticsView />
-            }
-            else
-            {
-                <ConnectionsView />
-            }
         </div>
     </div>
+
+    @if (AccountMenuOpen)
+    {
+        <div class="menu-backdrop" @onclick="CloseAccountMenu"></div>
+    }
+
+    @if (RegenOpen)
+    {
+        <div class="modal-scrim" id="regenModal">
+            <div class="modal-backdrop" @onclick="CloseRegen"></div>
+            <div class="modal">
+                <div class="modal-head">
+                    <span class="modal-ico danger"><Icon Name="lock" /></span>
+                    <text class="m-title">会话重生成验证</text>
+                    <text class="m-sub">为 @RegenTargetText 重新生成登录会话。</text>
+                </div>
+                <div class="modal-body">
+                    <text class="m-sub">确认后将打开浏览器重新登录，可能需要在手机 Authenticator 中批准或完成数字匹配。本界面无法读取校验码，请在弹出的浏览器中完成验证。</text>
+                </div>
+                <div class="modal-foot">
+                    <div class="btn btn-ghost" @onclick="CloseRegen"><text>取消</text></div>
+                    <div class="btn btn-danger" @onclick="ConfirmRegen"><text>确认重生成</text></div>
+                </div>
+            </div>
+        </div>
+    }
+
+    @if (LightboxOpen)
+    {
+        <div class="lightbox" id="lightbox">
+            <div class="lb-backdrop" @onclick="CloseLightbox"></div>
+            <div class="lb-panel">
+                <div class="lb-head">
+                    <span class="lb-dot"></span>
+                    <text class="lb-title">故障快照</text>
+                    <text class="lb-meta">@LightboxTime</text>
+                    <div class="lb-close" @onclick="CloseLightbox"><Icon Name="x" Style="--od-icon-size:18px" /></div>
+                </div>
+                <div class="lb-img">
+                    <div class="snap">
+                        <div class="snap-bar">
+                            <span class="bdot"></span><span class="bdot"></span><span class="bdot"></span>
+                            <text class="url">@ScreenshotUrl</text>
+                        </div>
+                        <div class="snap-body">
+                            <div class="snap-h"><Icon Name="alert" Style="--od-icon-size:20px;color:var(--red-ink)" /><text>故障快照</text></div>
+                            @if (LbShotReady)
+                            {
+                                <img class="snap-shot" src="@LbShotUri" alt="快照截图" />
+                            }
+                            @if (!string.IsNullOrEmpty(LbError))
+                            {
+                                <div class="snap-err"><text>@LbError</text></div>
+                            }
+                            <div class="snap-info">
+                                <div class="si"><text class="k">截图</text><text class="v">@(LbHasShot ? "有" : "无")</text></div>
+                                <div class="si"><text class="k">HTML</text><text class="v">@(LbHasHtml ? "有" : "无")</text></div>
+                                <div class="si"><text class="k">目录</text><text class="v" style="font-size:11px">@LightboxName</text></div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    }
 
     <div class="toast-stack">
         @foreach (var toast in AppServices.Store.Toasts.Items.Value)
         {
-            <div @key="toast.Id" class="toast @toast.Variant"><text>@toast.Text</text></div>
+            <div @key="toast.Id" class="toast @toast.Variant">
+                <span class="t-ico"><Icon Name="@ToastIcon(toast.Variant)" /></span>
+                <text>@toast.Text</text>
+            </div>
         }
     </div>
 </div>

@@ -1,148 +1,181 @@
-@* 连接：Control API 健康、端点、会话列表 + 重新生成会话确认弹窗。 *@
-<div class="view-head">
-    <div class="brand-col">
-        <text class="view-title">连接</text>
-        <text class="view-sub">Control API 健康、端点与会话</text>
-    </div>
-    <div class="row">
-        <div class="btn btn-ghost" @onclick="() => _ = AppServices.Store.RefreshAllAsync()"><text>刷新</text></div>
-        <div class="btn btn-soft" @onclick="AskRegen"><text>重新生成会话</text></div>
-    </div>
-</div>
+@* 连接：两张节点卡（本地引擎 / 事件流）+ 会话卡 + 端点卡。节点卡结构对齐原稿 1576–1655 行。 *@
+<style>
+/* 原稿没有 .cluster（端点徽章容器），补一条与本组件同款的局部样式。 */
+.cluster{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+/* 全局 .nodes-grid 是 3 列；现在只剩两张节点卡，改成本组件的 2 列布局。 */
+.nodes-grid.nodes-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+@media(max-width:900px){ .nodes-grid.nodes-grid{grid-template-columns:1fr} }
+</style>
 
-<div class="nodes-grid">
-    <div class="node current">
-        <div class="row" style="justify-content:space-between;">
-            <text class="section-title">Control API</text>
-            <div class="badge @(Healthy ? "b-green" : "b-red")"><text>@(Healthy ? "在线" : "离线")</text></div>
-        </div>
-        <div class="kv"><text class="k">地址</text><text class="v mono" style="font-size:11px;">@AppServices.Api.BaseUrl</text></div>
-        <div class="kv"><text class="k">名称</text><text class="v">@(H?.Name ?? "—")</text></div>
-        <div class="kv"><text class="k">版本</text><text class="v">@(H?.Version ?? "—")</text></div>
-        <div class="kv"><text class="k">状态</text><text class="v">@Fmt.StateLabel(H?.State ?? "idle")</text></div>
-        <div class="kv"><text class="k">运行时长</text><text class="v">@(H is null ? "—" : H.UptimeSec + "s")</text></div>
-        <div class="kv"><text class="k">鉴权</text><text class="v">@((H?.AuthRequired ?? false) ? "需要 Token" : "已关闭")</text></div>
-    </div>
-
-    <div class="node">
-        <div class="row" style="justify-content:space-between;">
-            <text class="section-title">SSE 事件流</text>
-            <div class="badge @(AppServices.Store.Connected.Value ? "b-green" : "b-red")"><text>@(AppServices.Store.Connected.Value ? "已连接" : "已断开")</text></div>
-        </div>
-        <div class="kv"><text class="k">后端进程</text><text class="v">@AppServices.Store.BackendState.Value</text></div>
-        <div class="kv"><text class="k">最新日志 ID</text><text class="v">@AppServices.Store.LatestLogId.Value</text></div>
-        <div class="kv"><text class="k">运行状态</text><text class="v">@Fmt.StateLabel(AppServices.Store.Status.Value?.State)</text></div>
-        <text class="sub">断线后自动重连并携带 Last-Event-ID。</text>
-    </div>
-
-    <div class="node">
-        <text class="section-title">写能力</text>
-        <div class="kv"><text class="k">定时写入</text><text class="v">@(SchedWritable ? "允许" : "只读")</text></div>
-        <div class="kv"><text class="k">定时后端</text><text class="v">@(AppServices.Store.Schedule.Value?.Backend ?? "—")</text></div>
-        <div class="kv"><text class="k">定时支持</text><text class="v">@(SchedSupported ? "是" : "否")</text></div>
-        <div class="kv"><text class="k">配置写入</text><text class="v">按后端 API_ALLOW_CONFIG_WRITE</text></div>
-        <text class="sub">未开启写能力时，配置/定时保存会被后端拒绝并提示。</text>
-    </div>
-</div>
-
-<div class="card card-col" style="margin-top:16px;">
-    <div class="row" style="justify-content:space-between;">
-        <text class="section-title">会话</text>
-        <div class="row">
-            <div class="badge b-skip"><text>@SessionCount 行 · @AccountCount 个账号</text></div>
-            <div class="btn btn-sm" @onclick="() => _ = AppServices.Store.RefreshSessionsAsync()"><text>刷新会话</text></div>
+<div class="view" id="view-connections">
+    <div class="view-head">
+        <div style="display:flex;flex-direction:column;gap:2px">
+            <text class="view-title">连接</text>
+            <text class="view-sub">已配对的 Control API 节点与权限</text>
         </div>
     </div>
-    @if (!SessionsExist)
-    {
-        <div class="empty"><text>无会话数据库（尚未登录）</text></div>
-    }
-    else if (SessionRows.Count == 0)
-    {
-        <div class="empty"><text>暂无会话记录</text></div>
-    }
-    else
-    {
-        @foreach (var s in SessionRows)
-        {
-            <div class="session-row" @key="SessionKey(s)">
-                <div class="avatar @UiHelp.AvatarClass(Idx(s.Email))"><text>@UiHelp.Initials(s.Email)</text></div>
-                <div class="fill">
-                    <text style="font-weight:700;">@s.Email</text>
-                    <div class="row" style="gap:8px;margin-top:4px;flex-wrap:wrap;">
-                        <div class="badge b-blue"><text>@(s.Platform == "mobile" ? "移动" : "桌面")</text></div>
-                        <div class="badge @(s.HasStorageState ? "sp-ok" : "sp-off")"><text>@(s.HasStorageState ? "已存状态" : "无状态")</text></div>
-                        @if (s.HasFingerprint)
-                        {
-                            <div class="badge b-skip"><text>指纹</text></div>
-                        }
-                        <text class="email-pill">Cookie @(s.CookieCount?.ToString() ?? "?")</text>
-                        <text class="email-pill">@Fmt.DateShort(s.UpdatedAt)</text>
+
+    <div class="nodes-grid">
+        <!-- 本地引擎 -->
+        <div class="node current">
+            <div class="node-top">
+                <div class="node-name">
+                    <span class="node-ico"><Icon Name="server" /></span>
+                    <div style="display:flex;flex-direction:column;gap:2px">
+                        <text style="font-size:14px;font-weight:700">本地引擎</text>
+                        <text style="font-size:11.5px;color:var(--ink-3);font-family:var(--mono)">@BaseUrl</text>
                     </div>
                 </div>
-                <div class="btn btn-sm btn-danger" @onclick="() => DeleteSession(s.Email)"><text>删除</text></div>
+                @if (Healthy)
+                {
+                    <div class="badge b-green"><Icon Name="check" /><text>当前</text></div>
+                }
+                else
+                {
+                    <div class="badge b-red"><text>离线</text></div>
+                }
             </div>
-        }
-    }
-</div>
+            <div class="kv"><text class="k">延迟</text><text class="v num">@LatencyText</text></div>
+            <div class="kv"><text class="k">版本</text><text class="v mono">@VersionText</text></div>
+            <div class="perm-grid">
+                <div class="perm @(Healthy ? "on" : "off")"><span class="pi"><Icon Name="@(Healthy ? "check" : "x")" /></span><text>读取</text></div>
+                <div class="perm @(Healthy ? "on" : "off")"><span class="pi"><Icon Name="@(Healthy ? "check" : "x")" /></span><text>执行</text></div>
+                <div class="perm @(ConfigLoaded ? "on" : "off")"><span class="pi"><Icon Name="@(ConfigLoaded ? "check" : "x")" /></span><text>配置</text></div>
+                <div class="perm @(Healthy ? "on" : "off")"><span class="pi"><Icon Name="@(Healthy ? "check" : "x")" /></span><text>截图</text></div>
+            </div>
+            <div class="node-actions">
+                <div class="btn btn-sm btn-soft" @onclick="TestLatency"><Icon Name="activity" /><text>测试</text></div>
+            </div>
+        </div>
 
-<div class="card card-col" style="margin-top:16px;">
-    <text class="section-title">端点</text>
-    <div class="cluster">
-        @foreach (var ep in Endpoints)
-        {
-            <div @key="ep" class="badge b-skip mono"><text>@ep</text></div>
-        }
-    </div>
-</div>
-
-@if (_confirmOpen.Value)
-{
-    <div class="scrim">
-        <div class="dialog">
-            <text class="section-title">重新生成登录会话</text>
-            <text class="sub">将对所有账号执行“仅登录”任务（不运行积分任务）。过程会打开浏览器，可能要求 Authenticator 批准或数字匹配。确认继续？</text>
-            <div class="match-code">SESSION</div>
-            <div class="row" style="justify-content:flex-end;gap:8px;">
-                <div class="btn" @onclick="() => _confirmOpen.Value = false"><text>取消</text></div>
-                <div class="btn btn-primary" @onclick="ConfirmRegen"><text>确认重生成</text></div>
+        <!-- 事件流 -->
+        <div class="node">
+            <div class="node-top">
+                <div class="node-name">
+                    <span class="node-ico" style="background:var(--green-soft);color:var(--green-ink)"><Icon Name="activity" /></span>
+                    <div style="display:flex;flex-direction:column;gap:2px">
+                        <text style="font-size:14px;font-weight:700">事件流</text>
+                        <text style="font-size:11.5px;color:var(--ink-3);font-family:var(--mono)">@EventsUrl</text>
+                    </div>
+                </div>
+                @if (Connected)
+                {
+                    <div class="badge b-green"><text>在线</text></div>
+                }
+                else
+                {
+                    <div class="badge b-skip"><text>离线</text></div>
+                }
+            </div>
+            <div class="kv"><text class="k">最新日志 ID</text><text class="v">@AppServices.Store.LatestLogId.Value</text></div>
+            <div class="kv"><text class="k">运行状态</text><text class="v">@Fmt.StateLabel(RunState)</text></div>
+            <div class="perm-grid">
+                <div class="perm @(Connected ? "on" : "off")"><span class="pi"><Icon Name="@(Connected ? "check" : "x")" /></span><text>读取</text></div>
+                <div class="perm off"><span class="pi"><Icon Name="x" /></span><text>执行</text></div>
+                <div class="perm off"><span class="pi"><Icon Name="x" /></span><text>配置</text></div>
+                <div class="perm off"><span class="pi"><Icon Name="x" /></span><text>截图</text></div>
             </div>
         </div>
     </div>
-}
+
+    <div class="card" style="margin-top:16px">
+        <div class="row-between">
+            <div class="section-title"><Icon Name="users" /><text>会话</text></div>
+            <div class="row-8">
+                <div class="badge b-skip"><text>@SessionCount 行 · @AccountCount 个账号</text></div>
+                <div class="btn btn-sm btn-soft" @onclick="RegenAll"><Icon Name="lock" /><text>重新生成会话</text></div>
+                <div class="btn btn-sm" @onclick="RefreshSessions"><text>刷新会话</text></div>
+            </div>
+        </div>
+
+        @if (!SessionsExist)
+        {
+            <div class="empty"><text>无会话数据库（尚未登录）</text></div>
+        }
+        else if (SessionRows.Count == 0)
+        {
+            <div class="empty"><text>暂无会话记录</text></div>
+        }
+        else
+        {
+            @foreach (var s in SessionRows)
+            {
+                <div class="session-row" @key="SessionKey(s)" style="grid-template-columns:auto 1fr auto">
+                    <div class="avatar @AvatarByEmail(s.Email)"><text>@Initial(s.Email)</text></div>
+                    <div class="track-id">
+                        <text style="font-size:13.5px;font-weight:700">@s.Email</text>
+                        <div class="row-8" style="margin-top:4px">
+                            <div class="badge b-blue"><text>@(s.Platform == "mobile" ? "移动" : "桌面")</text></div>
+                            <div class="badge @(s.HasStorageState ? "sp-ok" : "sp-off")"><text>@(s.HasStorageState ? "已存状态" : "无状态")</text></div>
+                            @if (s.HasFingerprint)
+                            {
+                                <div class="badge b-skip"><text>指纹</text></div>
+                            }
+                            <text class="email-pill">Cookie @(s.CookieCount?.ToString() ?? "?")</text>
+                            <text class="email-pill">@Fmt.DateShort(s.UpdatedAt)</text>
+                        </div>
+                    </div>
+                    <div class="btn btn-sm btn-danger" @onclick="() => DeleteSession(s.Email)"><text>删除</text></div>
+                </div>
+            }
+        }
+    </div>
+
+    <div class="card" style="margin-top:16px">
+        <div class="section-title"><Icon Name="plug" /><text>端点</text></div>
+        <div class="cluster" style="margin-top:12px">
+            @foreach (var ep in Endpoints)
+            {
+                <div @key="ep" class="badge b-skip mono"><text>@ep</text></div>
+            }
+        </div>
+    </div>
+</div>
 
 @code {
-    readonly State<bool> _confirmOpen = new(false);
+    // ---- 通用 ----
+    HealthDto? Health => AppServices.Store.Health.Value;
+    bool Healthy => Health?.Ok == true;
+    bool ConfigLoaded => AppServices.Store.Config.Value is not null;
+    bool Connected => AppServices.Store.Connected.Value;
+    string BaseUrl => AppServices.Api.BaseUrl;
+    string EventsUrl => BaseUrl + "/events";
+    string RunState => AppServices.Store.Status.Value?.State ?? "idle";
 
-    HealthDto? H => AppServices.Store.Health.Value;
-    bool Healthy => H?.Ok == true;
-    bool SchedWritable => AppServices.Store.Schedule.Value?.Writable == true;
-    bool SchedSupported => AppServices.Store.Schedule.Value?.Supported == true;
-    List<string> Endpoints => AppServices.Store.Root.Value?.Endpoints ?? new List<string>();
+    string LatencyText => AppServices.Store.LatencyMs.Value is double v ? v.ToString("F0") + " ms" : "—";
+    string VersionText => string.IsNullOrEmpty(Health?.Version) ? "—" : Health!.Version!;
+
+    // ---- 会话 / 端点 ----
     bool SessionsExist => AppServices.Store.Sessions.Value?.DatabaseExists == true;
     int SessionCount => AppServices.Store.Sessions.Value?.Count ?? 0;
     int AccountCount => AppServices.Store.Sessions.Value?.Accounts ?? 0;
     List<SessionRowDto> SessionRows => AppServices.Store.Sessions.Value?.Sessions ?? new List<SessionRowDto>();
+    List<string> Endpoints => AppServices.Store.Root.Value?.Endpoints ?? new List<string>();
 
     static string SessionKey(SessionRowDto s) => s.Email + "#" + s.Platform;
 
-    static int Idx(string email)
+    static string Initial(string? email)
     {
-        unchecked
+        if (string.IsNullOrEmpty(email)) return "?";
+        return char.ToUpperInvariant(email[0]).ToString();
+    }
+
+    static string AvatarByEmail(string? email)
+    {
+        int h = 0;
+        foreach (var c in email ?? "")
         {
-            int h = 0;
-            foreach (var c in email) h = h * 31 + c;
-            return h & 0x7fffffff;
+            unchecked { h = h * 31 + c; }
         }
+        return "av" + (((h % 4) + 4) % 4 + 1);
     }
 
-    void AskRegen() => _confirmOpen.Value = true;
+    // ---- 动作 ----
+    void TestLatency() => _ = AppServices.Store.MeasureLatencyAsync();
 
-    void ConfirmRegen()
-    {
-        _confirmOpen.Value = false;
-        _ = AppServices.Store.RegenerateSessionsAsync();
-    }
+    void RegenAll() => AppServices.Store.RegenRequest.Value = -1;
+
+    void RefreshSessions() => _ = AppServices.Store.RefreshSessionsAsync();
 
     void DeleteSession(string email) => _ = AppServices.Store.DeleteSessionAsync(email);
 }

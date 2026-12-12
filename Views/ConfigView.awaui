@@ -1,106 +1,227 @@
-@* 配置：读取 /config（JsonNode）渲染关键字段，编辑后 PATCH 写回。 *@
-<div class="view-head">
-    <div class="brand-col">
-        <text class="view-title">配置</text>
-        <text class="view-sub">关键运行参数（改动在下次运行生效）</text>
-    </div>
-    <div class="row">
-        <div class="badge b-skip"><text>revision @Rev</text></div>
-        <div class="btn btn-ghost" @onclick="() => _ = AppServices.Store.RefreshAllAsync()"><text>重新加载</text></div>
-        <div class="btn btn-primary @(Loaded ? "" : "disabled")" @onclick="Save"><text>保存配置</text></div>
-    </div>
-</div>
+@* 配置：按原稿 index.html 1348–1430 的 DOM 结构逐块重建；数据绑定真实 /config（Store.Config）。 *@
+<div class="view" id="view-config">
 
-@if (!Loaded)
-{
-    <div class="card empty"><text>配置尚未加载（连接后端后显示）</text></div>
-}
-else
-{
-    <div class="card card-col">
-        <div class="row" style="justify-content:space-between;">
-            <text class="section-title">运行模式</text>
-            <text class="sub mono" style="font-size:11px;">@CfgPath</text>
-        </div>
-        <div class="cluster">
-            <div class="chip @(_rewardsMode.Value == "browser" ? "active" : "")" @onclick="ModeBrowser"><text>浏览器</text></div>
-            <div class="chip @(_rewardsMode.Value == "api" ? "active" : "")" @onclick="ModeApi"><text>API</text></div>
-        </div>
-        <div class="divider"></div>
-        <text class="section-title">常规参数</text>
-        <div class="settings-grid">
-            @foreach (var f in TextFields)
-            {
-                <div @key="f.Key" class="field-row">
-                    <div class="field-label">
-                        <text style="font-size:14px;font-weight:700;">@f.Label</text>
-                        <text style="font-size:12px;color:var(--ink-3);">@f.Key</text>
-                    </div>
-                    <input class="inline-input" value="@Text(f.Key)" @oninput="e => SetText(f.Key, e.Value)" />
-                </div>
-            }
+    <div class="view-head">
+        <div style="display:flex;flex-direction:column">
+            <text class="view-title">配置</text>
+            <text class="view-sub">调整运行策略、并发、任务开关与账号池</text>
         </div>
     </div>
 
-    <div class="card card-col" style="margin-top:16px;">
-        <text class="section-title">执行器</text>
+    <div class="save-head">
+        <Icon Name="save" Style="--od-icon-size:18px;color:var(--ink-3)" />
+        <text style="font-size:14px;font-weight:700">@HeadText</text>
+        <div class="@BadgeClass"><text>@BadgeText</text></div>
+        <div class="path-badge"><text>@CfgPath</text></div>
+        <div style="flex:1 1 auto"></div>
+        <div class="btn btn-sm btn-ghost" @onclick="Discard"><text>放弃更改</text></div>
+        <div class="btn btn-sm btn-primary" @onclick="() => _ = SaveAsync()"><Icon Name="save" /><text>保存配置</text></div>
+    </div>
+
+    <div class="section-title" style="margin-bottom:12px"><text>策略预设</text></div>
+    <div class="preset-grid" role="group" aria-label="策略预设">
+        <div class="preset @(SelectedPreset == "conservative" ? "active" : "")" role="button" @onclick="() => ApplyPreset(ConservativeValues)">
+            <span class="p-ico" style="background:var(--skip-soft);color:var(--skip-ink)"><Icon Name="shield" /></span>
+            <div style="font-size:14.5px;font-weight:800;margin:0 0 4px;display:flex;align-items:center;gap:8px;flex-wrap:wrap"><text style="font-size:14.5px;font-weight:800">保守模式</text></div>
+            <div style="font-size:12.5px;color:var(--ink-3);line-height:1.5"><text>低速、长冷却、单并发，各间隔约为默认的 2–4 倍，最大化账号安全，适合新号养号。</text></div>
+        </div>
+        <div class="preset @(SelectedPreset == "balanced" ? "active" : "")" role="button" @onclick="() => ApplyPreset(BalancedValues)">
+            <span class="p-ico" style="background:var(--blue-soft);color:var(--blue-ink)"><Icon Name="zap" /></span>
+            <div style="font-size:14.5px;font-weight:800;margin:0 0 4px;display:flex;align-items:center;gap:8px;flex-wrap:wrap"><text style="font-size:14.5px;font-weight:800">均衡模式</text><span class="badge reco" style="font-size:10px;padding:1px 7px"><text>推荐</text></span></div>
+            <div style="font-size:12.5px;color:var(--ink-3);line-height:1.5"><text>默认策略，并发 1，适度冷却，兼顾速度与稳定性。</text></div>
+        </div>
+        <div class="preset @(SelectedPreset == "turbo" ? "active" : "")" role="button" @onclick="() => ApplyPreset(TurboValues)">
+            <span class="p-ico" style="background:var(--orange-soft);color:var(--orange-ink)"><Icon Name="flame" /></span>
+            <div style="font-size:14.5px;font-weight:800;margin:0 0 4px;display:flex;align-items:center;gap:8px;flex-wrap:wrap"><text style="font-size:14.5px;font-weight:800">极速模式</text></div>
+            <div style="font-size:12.5px;color:var(--ink-3);line-height:1.5"><text>高并发、短冷却，追求最短时间完成，风控风险较高。</text></div>
+        </div>
+    </div>
+
+    <div class="settings-grid">
+        <div class="card">
+            <div class="section-title" style="margin-bottom:6px"><Icon Name="search" /><text>搜索设置</text></div>
+            <div class="field-row"><div class="fr-label"><text style="font-size:13.5px;font-weight:700">最大奖励搜索次数</text><text style="font-size:11.5px;color:var(--ink-3)">每账号每日奖励搜索上限</text></div><input class="input inline-input mono" value="@Text(Keys.MaxBonusSearches)" @oninput="e => SetText(Keys.MaxBonusSearches, e.Value)" /></div>
+            <div class="field-row"><div class="fr-label"><text style="font-size:13.5px;font-weight:700">搜索最大尝试</text><text style="font-size:11.5px;color:var(--ink-3)">单次搜索的最大尝试次数</text></div><input class="input inline-input mono" value="@Text(Keys.MaxSearchAttempts)" @oninput="e => SetText(Keys.MaxSearchAttempts, e.Value)" /></div>
+            <div class="field-row"><div class="fr-label"><text style="font-size:13.5px;font-weight:700">结果停留时长</text><text style="font-size:11.5px;color:var(--ink-3)">打开搜索结果后的停留时长</text></div><input class="input inline-input mono" value="@Text(Keys.SearchResultVisitTime)" @oninput="e => SetText(Keys.SearchResultVisitTime, e.Value)" /></div>
+            <div class="field-row"><div class="fr-label"><text style="font-size:13.5px;font-weight:700">搜索间隔</text><text style="font-size:11.5px;color:var(--ink-3)">两次搜索之间等待</text></div><div class="range-row"><input class="input mono" value="@Text(Keys.SearchDelayMin)" @oninput="e => SetText(Keys.SearchDelayMin, e.Value)" /><text class="sub">–</text><input class="input mono" value="@Text(Keys.SearchDelayMax)" @oninput="e => SetText(Keys.SearchDelayMax, e.Value)" /></div></div>
+            <div class="field-row"><div class="fr-label"><text style="font-size:13.5px;font-weight:700">阅读间隔</text><text style="font-size:11.5px;color:var(--ink-3)">两次阅读之间等待</text></div><div class="range-row"><input class="input mono" value="@Text(Keys.ReadDelayMin)" @oninput="e => SetText(Keys.ReadDelayMin, e.Value)" /><text class="sub">–</text><input class="input mono" value="@Text(Keys.ReadDelayMax)" @oninput="e => SetText(Keys.ReadDelayMax, e.Value)" /></div></div>
+            <div class="field-row"><div class="fr-label"><text style="font-size:13.5px;font-weight:700">使用账号区域</text><text style="font-size:11.5px;color:var(--ink-3)">按账号所在地区搜索</text></div><div class="toggle @(Bool(Keys.UseAccountLocale) ? "on" : "")" @onclick="() => ToggleBool(Keys.UseAccountLocale)"><span class="tr"><span class="knob"></span></span></div></div>
+            <div class="field-row"><div class="fr-label"><text style="font-size:13.5px;font-weight:700">零积分也运行</text><text style="font-size:11.5px;color:var(--ink-3)">积分未知时仍执行搜索</text></div><div class="toggle @(Bool(Keys.RunOnZeroPoints) ? "on" : "")" @onclick="() => ToggleBool(Keys.RunOnZeroPoints)"><span class="tr"><span class="knob"></span></span></div></div>
+        </div>
+
+        <div class="card">
+            <div class="section-title" style="margin-bottom:6px"><Icon Name="zap" /><text>任务与连签</text></div>
+            <div class="field-row"><div class="fr-label"><text style="font-size:13.5px;font-weight:700">每日任务集</text><text style="font-size:11.5px;color:var(--ink-3)">拼图 / 测验 / 投票</text></div><div class="toggle @(Bool(Keys.DoDailySet) ? "on" : "")" @onclick="() => ToggleBool(Keys.DoDailySet)"><span class="tr"><span class="knob"></span></span></div></div>
+            <div class="field-row"><div class="fr-label"><text style="font-size:13.5px;font-weight:700">自动领取打卡奖励</text><text style="font-size:11.5px;color:var(--ink-3)">连签达标自动领</text></div><div class="toggle @(Bool(Keys.DoClaimBonusPoints) ? "on" : "")" @onclick="() => ToggleBool(Keys.DoClaimBonusPoints)"><span class="tr"><span class="knob"></span></span></div></div>
+            <div class="field-row"><div class="fr-label"><text style="font-size:13.5px;font-weight:700">每日签到</text><text style="font-size:11.5px;color:var(--ink-3)">每日自动签到</text></div><div class="toggle @(Bool(Keys.DoDailyCheckIn) ? "on" : "")" @onclick="() => ToggleBool(Keys.DoDailyCheckIn)"><span class="tr"><span class="knob"></span></span></div></div>
+            <div class="field-row"><div class="fr-label"><text style="font-size:13.5px;font-weight:700">阅读赚取</text><text style="font-size:11.5px;color:var(--ink-3)">阅读文章赚取积分</text></div><div class="toggle @(Bool(Keys.DoReadToEarn) ? "on" : "")" @onclick="() => ToggleBool(Keys.DoReadToEarn)"><span class="tr"><span class="knob"></span></span></div></div>
+            <div class="field-row"><div class="fr-label"><text style="font-size:13.5px;font-weight:700">打卡任务</text><text style="font-size:11.5px;color:var(--ink-3)">完成打卡拼图</text></div><div class="toggle @(Bool(Keys.DoPunchCards) ? "on" : "")" @onclick="() => ToggleBool(Keys.DoPunchCards)"><span class="tr"><span class="knob"></span></span></div></div>
+            <div class="field-row"><div class="fr-label"><text style="font-size:13.5px;font-weight:700">更多促销</text><text style="font-size:11.5px;color:var(--ink-3)">额外促销活动</text></div><div class="toggle @(Bool(Keys.DoMorePromotions) ? "on" : "")" @onclick="() => ToggleBool(Keys.DoMorePromotions)"><span class="tr"><span class="knob"></span></span></div></div>
+            <div class="field-row"><div class="fr-label"><text style="font-size:13.5px;font-weight:700">App 促销</text><text style="font-size:11.5px;color:var(--ink-3)">移动 App 专属促销</text></div><div class="toggle @(Bool(Keys.DoAppPromotions) ? "on" : "")" @onclick="() => ToggleBool(Keys.DoAppPromotions)"><span class="tr"><span class="knob"></span></span></div></div>
+        </div>
+    </div>
+
+    <div class="card" style="margin-bottom:16px">
+        <div class="row-between" style="margin-bottom:14px">
+            <div class="section-title"><Icon Name="server" /><text>并发与限流</text></div>
+            <span class="sub"><text>同时处理的账号数量</text></span>
+        </div>
         <div class="workers-grid">
-            @foreach (var t in Toggles)
+            <div class="worker"><span class="wi"><Icon Name="users" /></span><span class="wname"><text>并发集群数</text></span><input class="input mono" style="width:66px" value="@Text(Keys.Clusters)" @oninput="e => SetText(Keys.Clusters, e.Value)" /></div>
+            <div class="worker"><span class="wi"><Icon Name="clock" /></span><span class="wname"><text>账号间隔</text></span><input class="input mono" style="width:66px" value="@Text(Keys.AccountDelayMin)" @oninput="e => SetText(Keys.AccountDelayMin, e.Value)" /><text class="sub">–</text><input class="input mono" style="width:66px" value="@Text(Keys.AccountDelayMax)" @oninput="e => SetText(Keys.AccountDelayMax, e.Value)" /></div>
+            <div class="worker"><span class="wi"><Icon Name="refresh" /></span><span class="wname"><text>任务间隔</text></span><input class="input mono" style="width:66px" value="@Text(Keys.TaskDelayMin)" @oninput="e => SetText(Keys.TaskDelayMin, e.Value)" /><text class="sub">–</text><input class="input mono" style="width:66px" value="@Text(Keys.TaskDelayMax)" @oninput="e => SetText(Keys.TaskDelayMax, e.Value)" /></div>
+            <div class="worker"><span class="wi"><Icon Name="shield" /></span><span class="wname"><text>请求超时</text></span><input class="input mono" style="width:66px" value="@Text(Keys.GlobalTimeout)" @oninput="e => SetText(Keys.GlobalTimeout, e.Value)" /></div>
+        </div>
+    </div>
+
+    <div class="card">
+        <div class="section-title" style="margin-bottom:6px"><Icon Name="bell" /><text>运行与日志</text></div>
+        <div class="field-row"><div class="fr-label"><text style="font-size:13.5px;font-weight:700">运行模式</text><text style="font-size:11.5px;color:var(--ink-3)">浏览器自动化或直接调用 API</text></div>
+            <div class="seg">
+                <div class="seg-btn @(_rewardsMode.Value == Keys.ModeBrowser ? "active" : "")" @onclick="() => SetMode(Keys.ModeBrowser)"><text>浏览器</text></div>
+                <div class="seg-btn @(_rewardsMode.Value == Keys.ModeApi ? "active" : "")" @onclick="() => SetMode(Keys.ModeApi)"><text>API</text></div>
+            </div>
+        </div>
+        <div class="field-row"><div class="fr-label"><text style="font-size:13.5px;font-weight:700">调试日志</text><text style="font-size:11.5px;color:var(--ink-3)">记录详细调试输出</text></div><div class="toggle @(Bool(Keys.DebugLogs) ? "on" : "")" @onclick="() => ToggleBool(Keys.DebugLogs)"><span class="tr"><span class="knob"></span></span></div></div>
+        <div class="field-row"><div class="fr-label"><text style="font-size:13.5px;font-weight:700">无头模式</text><text style="font-size:11.5px;color:var(--ink-3)">不显示浏览器窗口</text></div><div class="toggle @(Bool(Keys.Headless) ? "on" : "")" @onclick="() => ToggleBool(Keys.Headless)"><span class="tr"><span class="knob"></span></span></div></div>
+        <div class="field-row"><div class="fr-label"><text style="font-size:13.5px;font-weight:700">Edge 浏览</text><text style="font-size:11.5px;color:var(--ink-3)">使用 Edge 浏览器执行</text></div><div class="toggle @(Bool(Keys.EdgeBrowsing) ? "on" : "")" @onclick="() => ToggleBool(Keys.EdgeBrowsing)"><span class="tr"><span class="knob"></span></span></div></div>
+        <div class="field-row"><div class="fr-label"><text style="font-size:13.5px;font-weight:700">桌面搜索</text><text style="font-size:11.5px;color:var(--ink-3)">执行桌面搜索任务</text></div><div class="toggle @(Bool(Keys.DoDesktopSearch) ? "on" : "")" @onclick="() => ToggleBool(Keys.DoDesktopSearch)"><span class="tr"><span class="knob"></span></span></div></div>
+        <div class="field-row"><div class="fr-label"><text style="font-size:13.5px;font-weight:700">移动搜索</text><text style="font-size:11.5px;color:var(--ink-3)">执行移动搜索任务</text></div><div class="toggle @(Bool(Keys.DoMobileSearch) ? "on" : "")" @onclick="() => ToggleBool(Keys.DoMobileSearch)"><span class="tr"><span class="knob"></span></span></div></div>
+        <div class="field-row"><div class="fr-label"><text style="font-size:13.5px;font-weight:700">奖励搜索</text><text style="font-size:11.5px;color:var(--ink-3)">执行奖励搜索任务</text></div><div class="toggle @(Bool(Keys.DoBonusSearches) ? "on" : "")" @onclick="() => ToggleBool(Keys.DoBonusSearches)"><span class="tr"><span class="knob"></span></span></div></div>
+        <div class="field-row"><div class="fr-label"><text style="font-size:13.5px;font-weight:700">激活搜索特权</text><text style="font-size:11.5px;color:var(--ink-3)">激活搜索特权加成</text></div><div class="toggle @(Bool(Keys.DoActivateSearchPerk) ? "on" : "")" @onclick="() => ToggleBool(Keys.DoActivateSearchPerk)"><span class="tr"><span class="knob"></span></span></div></div>
+        <div class="field-row"><div class="fr-label"><text style="font-size:13.5px;font-weight:700">视觉搜索</text><text style="font-size:11.5px;color:var(--ink-3)">执行视觉搜索任务</text></div><div class="toggle @(Bool(Keys.DoVisualSearch) ? "on" : "")" @onclick="() => ToggleBool(Keys.DoVisualSearch)"><span class="tr"><span class="knob"></span></span></div></div>
+
+        <div class="danger-zone">
+            <div class="dz-text">
+                <div style="color:var(--red-ink);font-size:13.5px;display:flex;align-items:center;gap:7px"><Icon Name="alert" Style="--od-icon-size:15px" /><text style="color:var(--red-ink);font-size:13.5px;font-weight:800">危险操作</text></div>
+                <div style="font-size:12px;color:#8A3A34;display:block;margin-top:2px"><text>清除全部会话数据将强制所有账号重新登录。</text></div>
+            </div>
+            @if (_confirmClear.Value)
             {
-                <div @key="t.Key" class="field-row" style="border:1px solid var(--line);border-radius:12px;padding:10px 12px;">
-                    <div class="field-label">
-                        <text style="font-size:13.5px;font-weight:700;">@t.Label</text>
-                        <text style="font-size:11px;color:var(--ink-3);">@t.Key</text>
-                    </div>
-                    <div class="toggle @(Bool(t.Key) ? "on" : "")" @onclick="() => ToggleBool(t.Key)"><div class="knob"></div></div>
+                <div class="confirm-row">
+                    <div class="btn btn-sm" @onclick="CancelClear"><text>取消</text></div>
+                    <div class="btn btn-sm btn-danger" @onclick="() => _ = ConfirmClearAsync()"><text>确认清除（@SessionCount 个账号）</text></div>
+                </div>
+            }
+            else
+            {
+                <div class="confirm-row">
+                    <div class="btn btn-sm btn-danger" @onclick="AskClear"><Icon Name="trash" /><text>清除会话</text></div>
                 </div>
             }
         </div>
-        <text class="sub" style="margin-top:8px;">配置写入需后端 API_ALLOW_CONFIG_WRITE=true；密钥字段原样保留（REDACTED）。</text>
     </div>
-}
+
+    <div style="margin-top:16px"><text class="sub">间隔写法如 30sec / 6min / 1h。后端在每次搜索、每篇阅读之间都会等待“搜索间隔 / 阅读间隔”区间内的随机时长，间隔越长越像真人，但一轮运行会按次数累加（如 6–12 分钟 × 约 60 次搜索 ≈ 9 小时）。</text></div>
+</div>
 
 @code {
     sealed record FieldSpec(string Key, string Label, bool Number);
-    sealed record ToggleSpec(string Key, string Label);
+
+    /// <summary>全部配置键集中为常量，避免在事件表达式里内嵌字符串字面量。</summary>
+    static class Keys
+    {
+        public const string Clusters = "clusters";
+        public const string GlobalTimeout = "globalTimeout";
+        public const string AccountDelayMin = "accountDelay.min";
+        public const string AccountDelayMax = "accountDelay.max";
+        public const string TaskDelayMin = "taskDelay.min";
+        public const string TaskDelayMax = "taskDelay.max";
+        public const string MaxSearchAttempts = "searchSettings.maxSearchOnBingAttempts";
+        public const string MaxBonusSearches = "searchSettings.maxBonusSearches";
+        public const string SearchResultVisitTime = "searchSettings.searchResultVisitTime";
+        public const string SearchDelayMin = "searchSettings.searchDelay.min";
+        public const string SearchDelayMax = "searchSettings.searchDelay.max";
+        public const string ReadDelayMin = "searchSettings.readDelay.min";
+        public const string ReadDelayMax = "searchSettings.readDelay.max";
+
+        public const string UseAccountLocale = "searchSettings.useAccountLocale";
+        public const string RunOnZeroPoints = "searchSettings.runOnZeroPoints";
+        public const string DoDailySet = "workers.doDailySet";
+        public const string DoClaimBonusPoints = "workers.doClaimBonusPoints";
+        public const string DoDailyCheckIn = "workers.doDailyCheckIn";
+        public const string DoReadToEarn = "workers.doReadToEarn";
+        public const string DoPunchCards = "workers.doPunchCards";
+        public const string DoMorePromotions = "workers.doMorePromotions";
+        public const string DoAppPromotions = "workers.doAppPromotions";
+
+        public const string DebugLogs = "debugLogs";
+        public const string Headless = "headless";
+        public const string EdgeBrowsing = "experimental.edgeBrowsing";
+        public const string DoDesktopSearch = "workers.doDesktopSearch";
+        public const string DoMobileSearch = "workers.doMobileSearch";
+        public const string DoBonusSearches = "workers.doBonusSearches";
+        public const string DoActivateSearchPerk = "workers.doActivateSearchPerk";
+        public const string DoVisualSearch = "workers.doVisualSearch";
+
+        public const string Mode = "rewardsMode";
+        public const string ModeBrowser = "browser";
+        public const string ModeApi = "api";
+    }
 
     static readonly IReadOnlyList<FieldSpec> TextFields = new List<FieldSpec>
     {
-        new("clusters", "并发集群数", true),
-        new("globalTimeout", "全局超时", false),
-        new("accountDelay.min", "账号间隔·最小", false),
-        new("accountDelay.max", "账号间隔·最大", false),
-        new("taskDelay.min", "任务间隔·最小", false),
-        new("taskDelay.max", "任务间隔·最大", false),
-        new("searchSettings.maxSearchOnBingAttempts", "搜索最大尝试", true),
-        new("searchSettings.maxBonusSearches", "最大奖励搜索", true),
-        new("searchSettings.searchResultVisitTime", "结果停留时长", false),
+        new(Keys.Clusters, "并发集群数", true),
+        new(Keys.GlobalTimeout, "请求超时", false),
+        new(Keys.AccountDelayMin, "账号间隔·最小", false),
+        new(Keys.AccountDelayMax, "账号间隔·最大", false),
+        new(Keys.TaskDelayMin, "任务间隔·最小", false),
+        new(Keys.TaskDelayMax, "任务间隔·最大", false),
+        new(Keys.MaxSearchAttempts, "搜索最大尝试", true),
+        new(Keys.MaxBonusSearches, "最大奖励搜索次数", true),
+        new(Keys.SearchResultVisitTime, "结果停留时长", false),
+        new(Keys.SearchDelayMin, "搜索间隔·最小", false),
+        new(Keys.SearchDelayMax, "搜索间隔·最大", false),
+        new(Keys.ReadDelayMin, "阅读间隔·最小", false),
+        new(Keys.ReadDelayMax, "阅读间隔·最大", false),
     };
 
-    static readonly IReadOnlyList<ToggleSpec> Toggles = new List<ToggleSpec>
+    static readonly IReadOnlyList<string> ToggleKeys = new List<string>
     {
-        new("headless", "无头模式"),
-        new("debugLogs", "调试日志"),
-        new("workers.doDailySet", "每日任务集"),
-        new("workers.doClaimBonusPoints", "领取奖励分"),
-        new("workers.doMorePromotions", "更多促销"),
-        new("workers.doPunchCards", "打卡任务"),
-        new("workers.doAppPromotions", "App 促销"),
-        new("workers.doDesktopSearch", "桌面搜索"),
-        new("workers.doMobileSearch", "移动搜索"),
-        new("workers.doBonusSearches", "奖励搜索"),
-        new("workers.doDailyCheckIn", "每日签到"),
-        new("workers.doReadToEarn", "阅读赚取"),
-        new("workers.doActivateSearchPerk", "激活搜索特权"),
-        new("workers.doVisualSearch", "视觉搜索"),
-        new("searchSettings.useAccountLocale", "使用账号区域"),
-        new("searchSettings.runOnZeroPoints", "零积分也运行"),
-        new("experimental.edgeBrowsing", "Edge 浏览"),
+        Keys.UseAccountLocale, Keys.RunOnZeroPoints,
+        Keys.DoDailySet, Keys.DoClaimBonusPoints, Keys.DoDailyCheckIn, Keys.DoReadToEarn,
+        Keys.DoPunchCards, Keys.DoMorePromotions, Keys.DoAppPromotions,
+        Keys.DebugLogs, Keys.Headless, Keys.EdgeBrowsing,
+        Keys.DoDesktopSearch, Keys.DoMobileSearch, Keys.DoBonusSearches, Keys.DoActivateSearchPerk, Keys.DoVisualSearch,
+    };
+
+    // ---- 三张预设的真实取值（时长写法沿用后端格式 30sec / 6min / 1h） ----
+    // 均衡 = 后端默认值（依据 backend/config.example.json：clusters 1、accountDelay 1–3min、
+    //        taskDelay 15–30sec、searchDelay 6–12min、readDelay 6–11min）。
+    static readonly IReadOnlyDictionary<string, string> BalancedValues = new Dictionary<string, string>
+    {
+        [Keys.Clusters] = "1",
+        [Keys.AccountDelayMin] = "1min", [Keys.AccountDelayMax] = "3min",
+        [Keys.TaskDelayMin] = "15sec", [Keys.TaskDelayMax] = "30sec",
+        [Keys.SearchDelayMin] = "6min", [Keys.SearchDelayMax] = "12min",
+        [Keys.ReadDelayMin] = "6min", [Keys.ReadDelayMax] = "11min",
+    };
+
+    // 保守 = clusters 1 + 各间隔约为默认的 2–4 倍（min×2、max×4）。
+    static readonly IReadOnlyDictionary<string, string> ConservativeValues = new Dictionary<string, string>
+    {
+        [Keys.Clusters] = "1",
+        [Keys.AccountDelayMin] = "2min", [Keys.AccountDelayMax] = "12min",
+        [Keys.TaskDelayMin] = "30sec", [Keys.TaskDelayMax] = "2min",
+        [Keys.SearchDelayMin] = "12min", [Keys.SearchDelayMax] = "48min",
+        [Keys.ReadDelayMin] = "12min", [Keys.ReadDelayMax] = "44min",
+    };
+
+    // 极速 = 明显加快，并提高并发。
+    static readonly IReadOnlyDictionary<string, string> TurboValues = new Dictionary<string, string>
+    {
+        [Keys.Clusters] = "3",
+        [Keys.AccountDelayMin] = "10sec", [Keys.AccountDelayMax] = "30sec",
+        [Keys.TaskDelayMin] = "5sec", [Keys.TaskDelayMax] = "10sec",
+        [Keys.SearchDelayMin] = "1min", [Keys.SearchDelayMax] = "3min",
+        [Keys.ReadDelayMin] = "1min", [Keys.ReadDelayMax] = "2min",
     };
 
     readonly State<Dictionary<string, string>> _text = new(new Dictionary<string, string>());
     readonly State<Dictionary<string, bool>> _bool = new(new Dictionary<string, bool>());
     readonly State<string> _rewardsMode = new("browser");
+    readonly State<string> _dirty = new("clean"); // clean | dirty | saved
+    readonly State<bool> _confirmClear = new(false);
     IDisposable? _seed;
     bool _seeded;
     string _seededRev = "";
@@ -108,6 +229,33 @@ else
     bool Loaded => AppServices.Store.Config.Value?["config"] is JsonObject;
     string Rev => AppServices.Store.Config.Value?["revision"]?.ToString() ?? "—";
     string CfgPath => AppServices.Store.Config.Value?["path"]?.ToString() ?? "—";
+
+    string HeadText => _dirty.Value == "dirty" ? "配置未保存" : "配置已保存";
+    string BadgeText => _dirty.Value == "dirty" ? "有改动" : (_dirty.Value == "saved" ? "已保存" : "无改动");
+    string BadgeClass => _dirty.Value == "dirty" ? "badge b-orange" : (_dirty.Value == "saved" ? "badge b-green" : "badge b-skip");
+
+    int SessionCount => (AppServices.Store.Sessions.Value?.Sessions ?? new List<SessionRowDto>())
+        .Select(s => s.Email).Where(e => !string.IsNullOrEmpty(e)).Distinct().Count();
+
+    string SelectedPreset
+    {
+        get
+        {
+            if (Matches(BalancedValues)) return "balanced";
+            if (Matches(ConservativeValues)) return "conservative";
+            if (Matches(TurboValues)) return "turbo";
+            return "";
+        }
+    }
+
+    bool Matches(IReadOnlyDictionary<string, string> preset)
+    {
+        foreach (var kv in preset)
+        {
+            if (!_text.Value.TryGetValue(kv.Key, out var v) || v.Trim() != kv.Value) return false;
+        }
+        return true;
+    }
 
     string Text(string key) => _text.Value.TryGetValue(key, out var v) ? v : "";
     bool Bool(string key) => _bool.Value.TryGetValue(key, out var v) && v;
@@ -117,6 +265,7 @@ else
         var d = new Dictionary<string, string>(_text.Value);
         d[key] = value;
         _text.Value = d;
+        _dirty.Value = "dirty";
     }
 
     void ToggleBool(string key)
@@ -124,10 +273,22 @@ else
         var d = new Dictionary<string, bool>(_bool.Value);
         d[key] = !Bool(key);
         _bool.Value = d;
+        _dirty.Value = "dirty";
     }
 
-    void ModeBrowser() => _rewardsMode.Value = "browser";
-    void ModeApi() => _rewardsMode.Value = "api";
+    void SetMode(string mode)
+    {
+        _rewardsMode.Value = mode;
+        _dirty.Value = "dirty";
+    }
+
+    void ApplyPreset(IReadOnlyDictionary<string, string> values)
+    {
+        var d = new Dictionary<string, string>(_text.Value);
+        foreach (var kv in values) d[kv.Key] = kv.Value;
+        _text.Value = d;
+        _dirty.Value = "dirty";
+    }
 
     protected override void OnMount()
     {
@@ -139,23 +300,54 @@ else
             if (_seeded && rev == _seededRev) return;
             _seeded = true;
             _seededRev = rev;
-
-            var text = new Dictionary<string, string>();
-            foreach (var f in TextFields) text[f.Key] = AsText(GetPath(cfg, f.Key));
-            _text.Value = text;
-
-            var bo = new Dictionary<string, bool>();
-            foreach (var t in Toggles) bo[t.Key] = AsBool(GetPath(cfg, t.Key));
-            _bool.Value = bo;
-
-            string mode = AsText(GetPath(cfg, "rewardsMode"));
-            _rewardsMode.Value = mode.Length == 0 ? "browser" : mode;
+            ApplyServerConfig(cfg);
         });
     }
 
     protected override void OnUnmount() => _seed?.Dispose();
 
-    void Save()
+    void ApplyServerConfig(JsonNode? cfg)
+    {
+        var text = new Dictionary<string, string>();
+        foreach (var f in TextFields) text[f.Key] = AsText(GetPath(cfg, f.Key));
+        _text.Value = text;
+
+        var bo = new Dictionary<string, bool>();
+        foreach (var t in ToggleKeys) bo[t] = AsBool(GetPath(cfg, t));
+        _bool.Value = bo;
+
+        string mode = AsText(GetPath(cfg, Keys.Mode));
+        _rewardsMode.Value = mode.Length == 0 ? Keys.ModeBrowser : mode;
+    }
+
+    void Discard()
+    {
+        // 放弃更改 = 把表单重置为服务端当前值
+        ApplyServerConfig(AppServices.Store.Config.Value?["config"]);
+        _seededRev = AppServices.Store.Config.Value?["revision"]?.ToString() ?? _seededRev;
+        _dirty.Value = "clean";
+        _confirmClear.Value = false;
+    }
+
+    void AskClear() => _confirmClear.Value = true;
+    void CancelClear() => _confirmClear.Value = false;
+
+    async Task ConfirmClearAsync()
+    {
+        _confirmClear.Value = false;
+        var emails = (AppServices.Store.Sessions.Value?.Sessions ?? new List<SessionRowDto>())
+            .Select(s => s.Email).Where(e => !string.IsNullOrEmpty(e)).Distinct().ToList();
+        if (emails.Count == 0)
+        {
+            AppServices.Store.Toasts.Show("没有可清除的会话", "info");
+            return;
+        }
+        foreach (var email in emails)
+            await AppServices.Store.DeleteSessionAsync(email);
+        await AppServices.Store.RefreshSessionsAsync();
+    }
+
+    async Task SaveAsync()
     {
         if (!Loaded)
         {
@@ -165,14 +357,16 @@ else
         var patch = new JsonObject();
         foreach (var f in TextFields)
         {
-            string raw = Text(f.Key);
+            string raw = Text(f.Key).Trim();
             if (raw.Length == 0) continue;
             if (f.Number && long.TryParse(raw, out var l)) SetPath(patch, f.Key, JsonValue.Create(l));
             else SetPath(patch, f.Key, JsonValue.Create(raw));
         }
-        foreach (var t in Toggles) SetPath(patch, t.Key, JsonValue.Create(Bool(t.Key)));
-        SetPath(patch, "rewardsMode", JsonValue.Create(_rewardsMode.Value));
-        _ = AppServices.Store.SaveConfigAsync(patch);
+        foreach (var key in ToggleKeys) SetPath(patch, key, JsonValue.Create(Bool(key)));
+        SetPath(patch, Keys.Mode, JsonValue.Create(_rewardsMode.Value));
+
+        bool ok = await AppServices.Store.SaveConfigAsync(patch);
+        if (ok) _dirty.Value = "saved";
     }
 
     static JsonNode? GetPath(JsonNode? root, string path)

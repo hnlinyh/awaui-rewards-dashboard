@@ -36,7 +36,71 @@ public sealed class RunSummaryDto
     public bool ExecutionComplete { get; set; }
     public string? Status { get; set; }
     public RunLiveDto? Live { get; set; }
+    public int? AccountsTotal { get; set; }
+    public RunCompletionDto? Completion { get; set; }
     public List<RunAccountDto>? Accounts { get; set; }
+}
+
+/// <summary>一次运行的整体完成统计。</summary>
+public sealed class RunCompletionDto
+{
+    public AccountCountsDto? Accounts { get; set; }
+    public ActivityCountsDto? Activities { get; set; }
+}
+
+public sealed class AccountCountsDto
+{
+    public int Completed { get; set; }
+    public int Partial { get; set; }
+    public int Failed { get; set; }
+    public int Skipped { get; set; }
+    public int Cancelled { get; set; }
+    public int Running { get; set; }
+}
+
+/// <summary>任务完成统计；Total = completed + incomplete + unavailable + notApplicable。</summary>
+public sealed class ActivityCountsDto
+{
+    public int Completed { get; set; }
+    public int Incomplete { get; set; }
+    public int Unavailable { get; set; }
+    public int NotApplicable { get; set; }
+    public int Total => Completed + Incomplete + Unavailable + NotApplicable;
+}
+
+/// <summary>一条任务结果；category: completed | incomplete | unavailable | notApplicable。</summary>
+public sealed class ActivityResultDto
+{
+    public string? OperationId { get; set; }
+    public string? Activity { get; set; }
+    public string? Label { get; set; }
+    public string? Platform { get; set; }
+    public string? Status { get; set; }
+    public string? Category { get; set; }
+    public string? Reason { get; set; }
+    public string? Message { get; set; }
+    public string? Summary { get; set; }
+    public double? PointsGained { get; set; }
+    public bool? PointsKnown { get; set; }
+    public string? Ts { get; set; }
+}
+
+/// <summary>单个账号的任务完成情况（按结果分组）。</summary>
+public sealed class AccountCompletionDto
+{
+    public ActivityCountsDto? Counts { get; set; }
+    public List<ActivityResultDto>? Completed { get; set; }
+    public List<ActivityResultDto>? Incomplete { get; set; }
+    public List<ActivityResultDto>? Unavailable { get; set; }
+    public List<ActivityResultDto>? NotApplicable { get; set; }
+}
+
+/// <summary>今天在各端还能赚的积分（browser 即桌面搜索池）；null 表示后端未知 / 不适用。</summary>
+public sealed class EarnableDto
+{
+    public double? Mobile { get; set; }
+    public double? Browser { get; set; }
+    public double? App { get; set; }
 }
 
 public sealed class RunLiveDto
@@ -59,8 +123,19 @@ public sealed class RunAccountDto
     public string? Status { get; set; }
     public bool? Success { get; set; }
     public string? Error { get; set; }
+    public EarnableDto? Earnable { get; set; }
+    public RunAccountLiveDto? Live { get; set; }
+    public AccountCompletionDto? Completion { get; set; }
+    public List<ActivityResultDto>? Activities { get; set; }
     public SearchSummaryDto? SearchSummary { get; set; }
     public List<StreakDto>? Streaks { get; set; }
+}
+
+public sealed class RunAccountLiveDto
+{
+    public double? Balance { get; set; }
+    public double? Gained { get; set; }
+    public string? LastUpdateTs { get; set; }
 }
 
 public sealed class SearchSummaryDto
@@ -242,6 +317,10 @@ public sealed class HistoryAccountDto
     public bool PointsKnown { get; set; }
     public bool? Success { get; set; }
     public string? Error { get; set; }
+    /// <summary>该次运行的搜索积分 / 仍可赚积分 / 任务结果（历史页展开明细用）。</summary>
+    public SearchSummaryDto? SearchSummary { get; set; }
+    public EarnableDto? Earnable { get; set; }
+    public List<ActivityResultDto>? Activities { get; set; }
 }
 
 public sealed class AccountsResponseDto
@@ -266,20 +345,6 @@ public sealed class SessionRowDto
     public bool HasStorageState { get; set; }
     public bool HasFingerprint { get; set; }
     public int? CookieCount { get; set; }
-}
-
-public sealed class ScheduleDto
-{
-    public bool Enabled { get; set; }
-    public string? Cron { get; set; }
-    public bool SkipIfRunning { get; set; }
-    public List<int>? ExcludedAccountIndexes { get; set; }
-    public string? UpdatedAt { get; set; }
-    public string? Timezone { get; set; }
-    public string? Source { get; set; }
-    public bool Supported { get; set; }
-    public string? Backend { get; set; }
-    public bool Writable { get; set; }
 }
 
 public sealed class DiagnosticsResponseDto
@@ -319,7 +384,6 @@ public sealed class RootInfoDto
 [JsonSerializable(typeof(HistoryResponseDto))]
 [JsonSerializable(typeof(AccountsResponseDto))]
 [JsonSerializable(typeof(SessionsResponseDto))]
-[JsonSerializable(typeof(ScheduleDto))]
 [JsonSerializable(typeof(DiagnosticsResponseDto))]
 [JsonSerializable(typeof(RootInfoDto))]
 [JsonSerializable(typeof(JsonNode))]

@@ -1,86 +1,384 @@
-@* 日志：等级筛选、搜索、SSE 实时追加、断线状态。 *@
-<div class="view-head">
-    <div class="brand-col">
-        <text class="view-title">日志</text>
-        <text class="view-sub">实时日志流（SSE 自动追加，断线自动重连）</text>
-    </div>
-</div>
+@* 日志：按级别 / 模块 / 账号筛选实时运行日志，行内展开原始片段、导出 CSV。 *@
+@using System.IO
+@using System.Text
 
-<div class="log-toolbar">
-    @foreach (var lv in Levels)
-    {
-        <div @key="lv.Key" class="chip @(_level.Value == lv.Key ? "active" : "")" @onclick="() => _level.Value = lv.Key"><text>@lv.Label</text></div>
-    }
-    <input class="input" style="width:260px;margin-left:auto;" placeholder="搜索日志…" @bind="_search" />
-    <div class="badge b-skip"><text>@Filtered.Count 条</text></div>
-</div>
+<style>
+/* 原稿搜索框用标签选择器 .searchbox input，这里补一条等价规则以防选不中 */
+.searchbox .q{border:none;outline:none;font:inherit;font-size:13px;width:100%;background:transparent;color:var(--ink)}
+.searchbox .od-icon{--od-icon-size:16px;color:var(--ink-3)}
+/* 标题高亮 + 消息在同一行内混排 */
+.log-msg{display:flex;flex-wrap:wrap;align-items:baseline;gap:6px}
+/* 断线状态：绿点变红 */
+.sse.off{background:var(--red-soft);color:var(--red-ink)}
+.sse.off .dot{background:var(--red-fill);box-shadow:none;animation:none}
+</style>
 
-<div class="log-shell">
-    <div class="log-head">
-        <span class="dot" style="background-color:@(AppServices.Store.Connected.Value ? "var(--green-fill)" : "var(--red-fill)")"></span>
-        <text>@(AppServices.Store.Connected.Value ? "实时连接" : "已断开")</text>
-        <text class="muted" style="margin-left:auto;">最新 ID @AppServices.Store.LatestLogId.Value</text>
+<div class="view" id="view-logs">
+    <div class="view-head">
+        <div style="display:flex;flex-direction:column">
+            <text class="view-title">日志</text>
+            <text class="view-sub">实时采集运行日志 · 支持按级别、模块、账号过滤</text>
+        </div>
+        <div class="row-8">
+            <span class="sse @(AppServices.Store.Connected.Value ? "" : "off")">
+                <span class="dot"></span>
+                <text>@(AppServices.Store.Connected.Value ? "流式接收中" : "已断开")</text>
+            </span>
+            <div class="btn btn-sm" @onclick="ExportCsv"><Icon Name="download" /><text>导出</text></div>
+        </div>
     </div>
-    <div class="log-scroll">
-        @if (Filtered.Count == 0)
-        {
-            <div class="empty"><text>暂无日志</text></div>
-        }
-        else
-        {
-            @foreach (var log in Filtered)
+
+    <div class="log-toolbar">
+        <div class="sev-pills" role="group" aria-label="日志级别">
+            @foreach (var k in SevKeys)
             {
-                <div @key="log.Id" class="@Fmt.RowClass(log.Level)">
-                    <text class="log-ts">@Fmt.TimeShort(log.Ts)</text>
-                    <text class="@Fmt.LevelClass(log.Level)">@log.Level</text>
-                    <text class="log-user">@(log.User ?? "—")</text>
-                    <span class="mod-tag">@(log.Platform ?? log.Source ?? "—")</span>
-                    <text class="term">@(string.IsNullOrEmpty(log.Title) ? log.Message : log.Title + " · " + log.Message)</text>
+                <div @key="k" class="chip @(_sev.Value == k ? "active" : "")" @onclick="() => _sev.Value = k">
+                    <text>@SevLabel(k)</text>
+                    <span class="cnt"><text>@SevCount(k)</text></span>
                 </div>
             }
+        </div>
+        <div class="searchbox">
+            <Icon Name="search" />
+            <input class="q" placeholder="搜索日志内容 / 账号 / 模块…" @bind="_search" />
+        </div>
+        <div class="btn btn-sm" @onclick="ToggleModuleRow"><Icon Name="filter" /><text>模块</text></div>
+    </div>
+
+    @if (_moduleOpen.Value && ModuleOptions.Count > 0)
+    {
+        <div class="sev-pills" style="margin:-4px 0 14px;" role="group" aria-label="模块筛选">
+            @foreach (var m in ModuleOptions)
+            {
+                <div @key="m" class="chip @(IsModuleSelected(m) ? "active" : "")" @onclick="() => ToggleModule(m)">
+                    <text>@m</text>
+                </div>
+            }
+        </div>
+    }
+
+    <div class="log-shell">
+        <div class="log-head">
+            <span class="lh-dot" style="background:@(AppServices.Store.Connected.Value ? "var(--green-fill)" : "var(--red-fill)")"></span>
+            <text style="font-size:13px;font-weight:800">microsoft-rewards · 运行日志</text>
+            <span class="lh-meta">自动滚动 · 最近 @Logs.Count 条</span>
+        </div>
+        <div class="log-scroll" @ref="_scrollRef" @onscroll="e => OnScrolled(e)">
+            <div class="log-summary">
+                <div class="ls-title"><Icon Name="activity" /><text>本轮运行摘要</text></div>
+                <div class="ls-grid">
+                    <div class="z"><span class="zk"><text>处理账号</text></span><span class="zv num"><text>@AccountsSeenText</text></span></div>
+                    <div class="z"><span class="zk"><text>累计积分</text></span><span class="zv num" style="color:var(--orange-ink)"><text>@CollectedText</text></span></div>
+                    <div class="z"><span class="zk"><text>跳过项</text></span><span class="zv num"><text>@SkipText</text></span></div>
+                    <div class="z"><span class="zk"><text>告警/错误</text></span><span class="zv num" style="color:var(--red-ink)"><text>@WarnErrText</text></span></div>
+                </div>
+            </div>
+
+            @if (Filtered.Count == 0)
+            {
+                <div style="padding:18px;"><text class="muted">暂无日志</text></div>
+            }
+            else
+            {
+                @foreach (var log in Filtered)
+                {
+                    <div @key="log.Id" class="@Fmt.RowClass(log.Level)" @onclick="() => ToggleRow(log.Id)">
+                        <span class="log-ts"><text>@Fmt.TimeShort(log.Ts)</text></span>
+                        <span class="@LvlClass(log.Level)"><text>@LevelText(log.Level)</text></span>
+                        <span class="term"><text>@Term(log)</text></span>
+                        <span class="log-user"><text>@UserShort(log)</text></span>
+                        <span class="mod-tag"><text>@ModuleLabel(log)</text></span>
+                        <div class="log-msg">
+                            @if (!string.IsNullOrEmpty(log.Title))
+                            {
+                                <text class="hl">@log.Title</text>
+                            }
+                            <text>@log.Message</text>
+                        </div>
+                        @if (IsOpen(log.Id))
+                        {
+                            <div class="log-drawer">
+                                <div class="btn btn-sm btn-ghost copy" style="color:#9CC7FF;padding:2px 6px;vertical-align:middle;margin-left:4px" @onclick="e => CopyLog(e, log)">
+                                    <Icon Name="copy" /><text>复制</text>
+                                </div>
+                                <text>@(string.IsNullOrEmpty(log.Raw) ? log.Message : log.Raw)</text>
+                            </div>
+                        }
+                    </div>
+                }
+            }
+        </div>
+        @if (!_atBottom.Value)
+        {
+            <div class="jump-new" @onclick="JumpNew">
+                <Icon Name="up" Style="--od-icon-size:14px" /><text>回到最新</text>
+            </div>
         }
     </div>
 </div>
 
 @code {
-    sealed record LevelOption(string Key, string Label);
+    static readonly string[] SevKeys = { "all", "info", "warn", "error", "debug" };
 
-    static readonly IReadOnlyList<LevelOption> Levels = new List<LevelOption>
-    {
-        new("all", "全部"), new("debug", "调试"), new("info", "信息"), new("warn", "警告"), new("error", "错误"),
-    };
-
-    readonly State<string> _level = new("all");
+    readonly State<string> _sev = new("all");
     readonly State<string> _search = new("");
+    readonly State<bool> _moduleOpen = new(false);
+    readonly State<List<string>> _modules = new(new List<string>());
+    readonly State<bool> _atBottom = new(true);
+    readonly State<List<long>> _openRows = new(new List<long>());
+    readonly Ref<Element> _scrollRef = new();
+    IDisposable? _logWatch;
 
     List<LogEntryDto> Logs => AppServices.Store.Logs.Value;
+    StatusDto? S => AppServices.Store.Status.Value;
 
+    protected override void OnMount()
+    {
+        // 有新日志且用户停在底部时自动滚到底；向上滚动后不再打扰（由 _atBottom 控制）。
+        _logWatch = Reactive.Effect(() =>
+        {
+            _ = AppServices.Store.Logs.Value;
+            if (!_atBottom.Value) return;
+            ScrollToLatest();
+        });
+    }
+
+    protected override void OnUnmount() => _logWatch?.Dispose();
+
+    // ---- 筛选 ----
     List<LogEntryDto> Filtered
     {
         get
         {
+            string sev = _sev.Value;
             string q = (_search.Value ?? "").Trim();
-            string minLevel = _level.Value;
-            var outList = new List<LogEntryDto>();
+            var mods = _modules.Value;
+            var list = new List<LogEntryDto>();
             foreach (var log in Logs)
             {
-                if (minLevel != "all" && Rank(log.Level) < Rank(minLevel)) continue;
-                if (q.Length > 0
-                    && log.Message.IndexOf(q, StringComparison.OrdinalIgnoreCase) < 0
-                    && (log.Title ?? "").IndexOf(q, StringComparison.OrdinalIgnoreCase) < 0
-                    && (log.User ?? "").IndexOf(q, StringComparison.OrdinalIgnoreCase) < 0) continue;
-                outList.Add(log);
+                if (sev != "all" && !string.Equals(log.Level, sev, StringComparison.OrdinalIgnoreCase)) continue;
+                if (q.Length > 0 && !Matches(log, q)) continue;
+                if (mods.Count > 0 && !mods.Contains(ModuleLabel(log))) continue;
+                list.Add(log);
             }
-            return outList;
+            return list;
         }
     }
 
-    static int Rank(string? level) => level switch
+    static bool Matches(LogEntryDto log, string q)
     {
-        "debug" => 0,
-        "info" => 1,
-        "warn" => 2,
-        "error" => 3,
-        _ => 1,
+        if (Contains(log.Message, q)) return true;
+        if (Contains(log.Title, q)) return true;
+        if (Contains(log.User, q)) return true;
+        if (Contains(log.Source, q)) return true;
+        if (Contains(log.Platform, q)) return true;
+        if (Contains(ModuleLabel(log), q)) return true;
+        return false;
+    }
+
+    static bool Contains(string? hay, string needle) =>
+        !string.IsNullOrEmpty(hay) && hay!.IndexOf(needle, StringComparison.OrdinalIgnoreCase) >= 0;
+
+    // ---- 级别统计（精确级别） ----
+    int SevCount(string key)
+    {
+        if (key == "all") return Logs.Count;
+        int n = 0;
+        foreach (var log in Logs)
+            if (string.Equals(log.Level, key, StringComparison.OrdinalIgnoreCase)) n++;
+        return n;
+    }
+
+    static string SevLabel(string key) => key switch
+    {
+        "all" => "全部",
+        "info" => "INFO",
+        "warn" => "WARN",
+        "error" => "ERROR",
+        "debug" => "DEBUG",
+        _ => key.ToUpperInvariant(),
     };
+
+    static string LvlClass(string? level) => level?.ToLowerInvariant() switch
+    {
+        "warn" => "lvl warn",
+        "error" => "lvl error",
+        "debug" => "lvl debug",
+        _ => "lvl info",
+    };
+
+    static string LevelText(string? level) => level?.ToLowerInvariant() switch
+    {
+        "warn" => "WARN",
+        "error" => "ERROR",
+        "debug" => "DEBUG",
+        _ => "INFO",
+    };
+
+    // ---- 终端标签 / 模块 / 账号 ----
+    static string Term(LogEntryDto log)
+    {
+        var s = ((log.Source ?? "") + " " + (log.Title ?? "") + " " + (log.Platform ?? "") + " " + log.Message).ToLowerInvariant();
+        if (s.Contains("search") || s.Contains("bing") || s.Contains("搜索")) return "SEARCH";
+        if (s.Contains("daily") || s.Contains("task") || s.Contains("每日") || s.Contains("任务")) return "TASK";
+        if (s.Contains("retry") || s.Contains("timeout") || s.Contains("重试") || s.Contains("超时")
+            || s.Contains("http") || s.Contains("endpoint") || s.Contains("429") || s.Contains("请求") || s.Contains("网络")) return "NET";
+        return "MAIN";
+    }
+
+    static string ModuleLabel(LogEntryDto log)
+    {
+        var s = ((log.Source ?? "") + " " + (log.Platform ?? "") + " " + (log.Title ?? "")).ToLowerInvariant();
+        if (s.Contains("search") || s.Contains("bing") || s.Contains("搜索")) return "搜索";
+        if (s.Contains("daily") || s.Contains("每日")) return "每日任务";
+        if (s.Contains("mobile") || s.Contains("app") || s.Contains("移动")) return "移动";
+        if (s.Contains("desktop") || s.Contains("桌面")) return "桌面";
+        if (s.Contains("check") || s.Contains("签到")) return "签到";
+        if (s.Contains("read") || s.Contains("阅读")) return "阅读";
+        if (s.Contains("login") || s.Contains("登录")) return "登录";
+        if (!string.IsNullOrEmpty(log.Source)) return log.Source!;
+        if (!string.IsNullOrEmpty(log.Platform)) return log.Platform!;
+        return "其他";
+    }
+
+    static string UserShort(LogEntryDto log)
+    {
+        var u = log.User;
+        if (string.IsNullOrEmpty(u)) return "SYSTEM";
+        int at = u!.IndexOf('@');
+        return at > 0 ? u.Substring(0, at) + "…" : u;
+    }
+
+    List<string> ModuleOptions
+    {
+        get
+        {
+            var list = new List<string>();
+            foreach (var log in Logs)
+            {
+                var m = ModuleLabel(log);
+                if (!list.Contains(m)) list.Add(m);
+            }
+            return list;
+        }
+    }
+
+    void ToggleModuleRow() => _moduleOpen.Value = !_moduleOpen.Value;
+    bool IsModuleSelected(string m) => _modules.Value.Contains(m);
+    void ToggleModule(string m)
+    {
+        var next = new List<string>(_modules.Value);
+        if (next.Contains(m)) next.Remove(m); else next.Add(m);
+        _modules.Value = next;
+    }
+
+    // ---- 运行摘要 ----
+    string AccountsSeenText => S?.Run is { } r ? r.AccountsSeen.ToString() : "—";
+    string CollectedText
+    {
+        get
+        {
+            var run = S?.Run;
+            return run is not null && run.PointsKnown && run.Collected.HasValue
+                ? "+" + run.Collected.Value.ToString("N0")
+                : "未确认";
+        }
+    }
+    // 跳过项 = 本轮被跳过（Skip / Deferred）的账号数；后端对任务只区分 完成 / 未完成 / 不可用 / 不适用，没有「跳过」一类。
+    string SkipText => S?.Run?.Completion?.Accounts is { } a ? a.Skipped.ToString() : "—";
+    int WarnCount { get { int n = 0; foreach (var l in Logs) if (string.Equals(l.Level, "warn", StringComparison.OrdinalIgnoreCase)) n++; return n; } }
+    int ErrorCount { get { int n = 0; foreach (var l in Logs) if (string.Equals(l.Level, "error", StringComparison.OrdinalIgnoreCase)) n++; return n; } }
+    string WarnErrText => WarnCount + " / " + ErrorCount;
+
+    // ---- 展开行 ----
+    bool IsOpen(long id) => _openRows.Value.Contains(id);
+    void ToggleRow(long id)
+    {
+        var next = new List<long>(_openRows.Value);
+        if (next.Contains(id)) next.Remove(id); else next.Add(id);
+        _openRows.Value = next;
+    }
+
+    // ---- 自动滚动 ----
+    void OnScrolled(ScrollEvent e)
+    {
+        var c = e.Controller;
+        if (c is null) return;
+        double max = c.MaxOffset.Y;
+        double y = c.OffsetY;
+        bool atBottom = max <= 0 || (max - y) <= 24;
+        if (_atBottom.Value != atBottom) _atBottom.Value = atBottom;
+    }
+
+    void JumpNew()
+    {
+        _atBottom.Value = true;
+        ScrollToLatest();
+    }
+
+    void ScrollToLatest()
+    {
+        var c = _scrollRef.Current?.ScrollController;
+        if (c is null) return;
+        double max = c.MaxOffset.Y;
+        if (max > 0) c.JumpTo(0, max);
+    }
+
+    // ---- 复制 ----
+    void CopyLog(PointerEvent e, LogEntryDto log)
+    {
+        e.StopPropagation();
+        _ = CopyLogAsync(log);
+    }
+
+    async Task CopyLogAsync(LogEntryDto log)
+    {
+        string text = string.IsNullOrEmpty(log.Raw) ? log.Message : log.Raw!;
+        var clip = Root?.Input?.Clipboard;
+        if (clip is null)
+        {
+            AppServices.Store.Toasts.Show("当前版本不支持复制", "warn");
+            return;
+        }
+        try
+        {
+            bool ok = await clip.SetTextAsync(text);
+            AppServices.Store.Toasts.Show(ok ? "已复制日志片段" : "复制失败", ok ? "ok" : "warn");
+        }
+        catch
+        {
+            AppServices.Store.Toasts.Show("当前版本不支持复制", "warn");
+        }
+    }
+
+    // ---- 导出 CSV ----
+    void ExportCsv()
+    {
+        try
+        {
+            var sb = new StringBuilder();
+            sb.AppendLine("时间,级别,终端,账号,模块,消息");
+            foreach (var l in Filtered)
+            {
+                sb.Append(Csv(Fmt.TimeShort(l.Ts))).Append(',')
+                  .Append(Csv(l.Level)).Append(',')
+                  .Append(Csv(Term(l))).Append(',')
+                  .Append(Csv(l.User ?? "SYSTEM")).Append(',')
+                  .Append(Csv(ModuleLabel(l))).Append(',')
+                  .Append(Csv((string.IsNullOrEmpty(l.Title) ? "" : l.Title + " ") + l.Message))
+                  .AppendLine();
+            }
+            string dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads");
+            Directory.CreateDirectory(dir);
+            string path = Path.Combine(dir, "awaui-logs-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".csv");
+            File.WriteAllText(path, sb.ToString(), Encoding.UTF8);
+            AppServices.Store.Toasts.Show("已导出：" + path, "ok");
+        }
+        catch (Exception ex)
+        {
+            AppServices.Store.Toasts.Show("导出失败：" + ex.Message, "warn");
+        }
+    }
+
+    static string Csv(string? s) => "\"" + (s ?? "").Replace("\"", "\"\"") + "\"";
 }

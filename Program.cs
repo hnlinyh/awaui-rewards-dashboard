@@ -52,6 +52,6 @@ public sealed class RewardsApplication : Application
                 break;
         }
 
-        _ = AppServices.Store.InitializeAsync();
+        // Store 的启动放在 App.OnMount()（AppServices.Start()）：必须等 UI 调度器就绪后再开始跨线程写 State。
     }
 }

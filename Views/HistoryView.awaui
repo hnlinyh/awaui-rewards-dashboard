@@ -1,77 +1,275 @@
-@* 历史：已完成运行记录，可展开账号明细。 *@
-<div class="view-head">
-    <div class="brand-col">
-        <text class="view-title">历史</text>
-        <text class="view-sub">已完成运行记录与账号明细</text>
-    </div>
-    <div class="btn btn-ghost" @onclick="() => _ = AppServices.Store.RefreshAllAsync()"><text>刷新</text></div>
-</div>
+@using System.IO
+@using System.Text
+@* 历史：近 N 天积分收益堆叠柱状图 + 运行记录表（行内展开明细）。 *@
 
-@if (Runs.Count == 0)
-{
-    <div class="card empty"><text>暂无历史运行记录</text></div>
-}
-else
-{
-    @foreach (var run in Runs)
-    {
-        <div class="acc-card" @key="RunKey(run)">
-            <div class="acc-head" @onclick="() => Toggle(RunKey(run))">
-                <div class="fill">
-                    <div class="row" style="gap:10px;">
-                        <text style="font-weight:700;">@Fmt.DateShort(run.StartedAt)</text>
-                        <div class="@Fmt.StatusBadgeClass(run.Status)"><text>@Fmt.StatusLabel(run.Status)</text></div>
-                        <div class="badge b-skip"><text>@(run.Operation == "session-regeneration" ? "会话重生成" : "积分任务")</text></div>
-                    </div>
-                    <div class="row" style="gap:16px;margin-top:6px;">
-                        <text class="email-pill">收集 @Fmt.Signed(run.Collected)</text>
-                        <text class="email-pill">账号 @(run.Accounts?.Count ?? 0)</text>
-                        <text class="email-pill">结束 @Fmt.DateShort(run.EndedAt)</text>
-                    </div>
-                </div>
-                <div class="badge b-skip"><text>@(IsOpen(RunKey(run)) ? "收起" : "明细")</text></div>
+<div class="view" id="view-history">
+    <div class="view-head">
+        <div style="display:flex;flex-direction:column">
+            <text class="view-title">历史</text>
+            <text class="view-sub">近 @Range 天积分收益走势与运行记录</text>
+        </div>
+        <div class="row-8">
+            <div class="seg" role="group" aria-label="时间范围">
+                <div class="seg-btn @(Range == 7 ? "active" : "")" @onclick="() => SetRange(7)"><text>7 天</text></div>
+                <div class="seg-btn @(Range == 14 ? "active" : "")" @onclick="() => SetRange(14)"><text>14 天</text></div>
+                <div class="seg-btn @(Range == 30 ? "active" : "")" @onclick="() => SetRange(30)"><text>30 天</text></div>
             </div>
-            @if (IsOpen(RunKey(run)) && (run.Accounts?.Count ?? 0) > 0)
-            {
-                <div class="acc-body">
-                    <div class="table">
-                        <div class="thead">
-                            <text class="tcell" style="width:34%;">账号</text>
-                            <text class="tcell" style="width:88px;">状态</text>
-                            <text class="tcell" style="width:96px;">收集</text>
-                            <text class="tcell" style="width:80px;">用时</text>
-                            <text class="tcell">错误</text>
+            <div class="btn btn-sm" @onclick="ExportCsv"><Icon Name="download" /><text>导出 CSV</text></div>
+        </div>
+    </div>
+
+    <div class="card" style="margin-bottom:16px">
+        <div class="chart-head">
+            <span class="section-title"><Icon Name="activity" /><text>每日积分收益</text></span>
+            <div class="legend">
+                @foreach (var item in Model.Accounts)
+                {
+                    <span @key="item.Email">
+                        <span style="width:10px;height:10px;border-radius:3px;display:inline-block;flex:none;background:@item.Color"></span>
+                        <text>@item.Label</text>
+                    </span>
+                }
+                @if (Model.Unconfirmed > 0)
+                {
+                    <span style="color:var(--orange-ink)"><text>@Model.Unconfirmed 次运行积分未确认</text></span>
+                }
+            </div>
+        </div>
+        <div class="chart-wrap">
+            <AwAUI.UI.Svg Document="@Model.Doc" class="chart" />
+        </div>
+    </div>
+
+    <div class="card" style="padding:0;overflow:hidden">
+        <div class="row-between" style="padding:18px 20px 8px">
+            <span class="section-title"><Icon Name="history" /><text>运行记录</text></span>
+            <text class="sub">点击行查看明细</text>
+        </div>
+        <div class="table-scroll">
+            @* 原稿是 <table> 自动布局，各列按内容摊开铺满整行；实测原稿表宽 1337 时各列为 291/387/153/187/125/194，按同比例分配。 *@
+            <div class="runs-table" style="--runs-cols:291fr 387fr 153fr 187fr 125fr 194fr">
+                <div class="tr th-row">
+                    <text class="th">开始时间</text>
+                    <text class="th">账号</text>
+                    <text class="th">耗时</text>
+                    <text class="th">获得积分</text>
+                    <text class="th">跳过</text>
+                    <text class="th">状态</text>
+                </div>
+
+                @if (RangeRuns.Count == 0)
+                {
+                    <div class="tr">
+                        <div class="td" style="grid-column:1/-1"><text class="muted">该时间范围内暂无运行记录</text></div>
+                    </div>
+                }
+                else
+                {
+                    @foreach (var run in RangeRuns)
+                    {
+                        <div class="tr" @key="RunKey(run)" @onclick="() => Toggle(RunKey(run))">
+                            <text class="td mono">@Fmt.DateShort(run.StartedAt)</text>
+                            <text class="td">@AccountsText(run)</text>
+                            <text class="td num">@Duration(run)</text>
+                            @if (IsConfirmed(run))
+                            {
+                                <text class="td num" style="color:var(--orange-ink);font-weight:800">@CollectedText(run)</text>
+                            }
+                            else
+                            {
+                                <text class="td num muted">未确认 / ?</text>
+                            }
+                            <text class="td num">@SkippedText(run)</text>
+                            <div class="td"><div class="@Fmt.StatusBadgeClass(run.Status)"><text>@Fmt.StatusLabel(run.Status)</text></div></div>
                         </div>
-                        @foreach (var a in run.Accounts!)
+                        @if (IsOpen(RunKey(run)))
                         {
-                            <div class="trow" @key="a.Email">
-                                <text class="tcell" style="width:34%;">@a.Email</text>
-                                <div class="tcell" style="width:88px;"><div class="@Fmt.StatusBadgeClass(a.Status)"><text>@Fmt.StatusLabel(a.Status)</text></div></div>
-                                <text class="tcell num" style="width:96px;">@Fmt.Signed(a.Collected)</text>
-                                <text class="tcell" style="width:80px;">@Fmt.Dur(a.DurationSeconds)</text>
-                                <text class="tcell muted">@(a.Error ?? "")</text>
+                            <div class="tr detail-row" @key="@(RunKey(run) + ":detail")">
+                                <div class="td" style="grid-column:1/-1">
+                                    <div class="run-detail">
+                                        <div class="rd-grid">
+                                            <div class="sg-item"><div class="sgl"><text>桌面搜索</text></div><div class="sgv"><text>@Detail(run).Desktop</text></div></div>
+                                            <div class="sg-item"><div class="sgl"><text>移动搜索</text></div><div class="sgv"><text>@Detail(run).Mobile</text></div></div>
+                                            <div class="sg-item"><div class="sgl"><text>每日任务</text></div><div class="sgv"><text>@Detail(run).Tasks</text></div></div>
+                                            <div class="sg-item"><div class="sgl"><text>连签奖励</text></div><div class="sgv"><text>@Detail(run).Checkin</text></div></div>
+                                        </div>
+                                    </div>
+                                </div>
                             </div>
                         }
-                    </div>
-                </div>
-            }
+                    }
+                }
+            </div>
         </div>
-    }
-}
+    </div>
+</div>
 
 @code {
+    readonly State<int> _range = new(14);
     readonly State<List<string>> _open = new(new List<string>());
 
-    List<RunHistoryDto> Runs => AppServices.Store.History.Value;
+    // 模型缓存：历史列表引用 / 范围 / 夜间模式 / 文字引擎就绪任一变化才重新聚合与解析 SVG。
+    readonly State<int> _textTick = new(0);
+    HistoryChartModel? _model;
+    object? _modelHist;
+    int _modelRange = -1;
+    bool _modelDark;
+    int _modelTick = -1;
+
+    int Range => _range.Value;
+
+    // 首次 Build 时组件还没挂载（Root 为空），图表是在没有文字引擎的选项下解析的：挂载后补上并重算一次。
+    protected override void OnMount() => _textTick.Value++;
+
+    HistoryChartModel Model
+    {
+        get
+        {
+            int tick = _textTick.Value;
+            HistoryChart.AttachTextEngine(Root?.TextEngine);
+            var hist = AppServices.Store.History.Value;
+            bool dark = AppServices.Store.Dark.Value;
+            int n = _range.Value;
+            if (_model != null && ReferenceEquals(_modelHist, hist) && _modelRange == n && _modelDark == dark && _modelTick == tick)
+                return _model;
+            _model = HistoryChart.Build(hist, n, dark);
+            _modelHist = hist;
+            _modelRange = n;
+            _modelDark = dark;
+            _modelTick = tick;
+            return _model;
+        }
+    }
+
+    void SetRange(int n) => _range.Value = n;
+
+    List<RunHistoryDto> RangeRuns
+    {
+        get
+        {
+            int n = _range.Value;
+            var today = DateTimeOffset.Now.Date;
+            var start = today.AddDays(-(n - 1));
+            var list = new List<RunHistoryDto>();
+            foreach (var r in AppServices.Store.History.Value)
+            {
+                if (string.IsNullOrEmpty(r.StartedAt) || !DateTimeOffset.TryParse(r.StartedAt, out var d)) continue;
+                var day = d.ToLocalTime().Date;
+                if (day >= start && day <= today) list.Add(r);
+            }
+            list.Sort((a, b) => string.CompareOrdinal(b.StartedAt ?? "", a.StartedAt ?? ""));
+            return list;
+        }
+    }
 
     static string RunKey(RunHistoryDto r) => r.RunId ?? (r.StartedAt ?? "?");
 
     bool IsOpen(string k) => _open.Value.Contains(k);
-
     void Toggle(string k)
     {
         var next = new List<string>(_open.Value);
         if (next.Contains(k)) next.Remove(k); else next.Add(k);
         _open.Value = next;
     }
+
+    static bool IsConfirmed(RunHistoryDto r) => r.PointsKnown && r.Collected.HasValue;
+
+    static string CollectedText(RunHistoryDto r) => "+" + (r.Collected ?? 0).ToString("N0");
+
+    static string AccountsText(RunHistoryDto r)
+    {
+        if (r.Accounts is { Count: > 0 })
+        {
+            var first = r.Accounts[0].Email;
+            return r.Accounts.Count > 1 ? first + " 等 " + r.Accounts.Count + " 个" : first;
+        }
+        return "—";
+    }
+
+    static string Duration(RunHistoryDto r)
+    {
+        if (DateTimeOffset.TryParse(r.StartedAt, out var s) && DateTimeOffset.TryParse(r.EndedAt, out var e))
+        {
+            double sec = (e - s).TotalSeconds;
+            if (sec < 0) sec = 0;
+            return Fmt.Dur(sec);
+        }
+        return "—";
+    }
+
+    // ---- 跳过列 / 展开明细：都取自该次运行的历史记录；后端没给的数据保持「未确认 / ?」或「—」 ----
+
+    /// <summary>「跳过」= 该次运行里状态为 skipped 的账号数（后端对账号有这个状态，任务没有）。</summary>
+    static string SkippedText(RunHistoryDto r) =>
+        r.Accounts is { Count: > 0 } list
+            ? list.Count(a => string.Equals(a.Status, "skipped", StringComparison.OrdinalIgnoreCase)).ToString()
+            : "—";
+
+    /// <summary>展开明细的四格文字：搜索为「已得 / 上限」（上限 = 已得 + 当时仍可赚），任务为「完成 / 总数」。</summary>
+    sealed class RunDetail
+    {
+        public string Desktop = "未确认 / ?";
+        public string Mobile = "未确认 / ?";
+        public string Tasks = "—";
+        public string Checkin = "—";
+    }
+
+    static RunDetail Detail(RunHistoryDto r)
+    {
+        var d = new RunDetail();
+        if (r.Accounts is not { Count: > 0 } accs) return d;
+
+        double deskGot = 0, deskLeft = 0, mobGot = 0, mobLeft = 0;
+        int deskN = 0, mobN = 0, taskDone = 0, taskAll = 0, checkDone = 0, checkAll = 0;
+        foreach (var a in accs)
+        {
+            if (a.SearchSummary?.Desktop is { } dg) { deskGot += dg; deskLeft += a.Earnable?.Browser ?? 0; deskN++; }
+            if (a.SearchSummary?.Mobile is { } mg) { mobGot += mg; mobLeft += a.Earnable?.Mobile ?? 0; mobN++; }
+            foreach (var x in a.Activities ?? new List<ActivityResultDto>())
+            {
+                bool done = string.Equals(x.Category, "completed", StringComparison.OrdinalIgnoreCase);
+                switch (OverviewHelp.CategoryOf(x.Activity))
+                {
+                    case "task": taskAll++; if (done) taskDone++; break;
+                    case "checkin": checkAll++; if (done) checkDone++; break;
+                }
+            }
+        }
+
+        if (deskN > 0) d.Desktop = Fmt.Num(deskGot) + " / " + Fmt.Num(deskGot + deskLeft);
+        if (mobN > 0) d.Mobile = Fmt.Num(mobGot) + " / " + Fmt.Num(mobGot + mobLeft);
+        if (taskAll > 0) d.Tasks = taskDone + " / " + taskAll;
+        if (checkAll > 0) d.Checkin = checkDone == checkAll ? "已领取" : checkDone + " / " + checkAll;
+        return d;
+    }
+
+    void ExportCsv()
+    {
+        try
+        {
+            var sb = new StringBuilder();
+            sb.AppendLine("开始时间,账号,耗时,获得积分,跳过,状态");
+            foreach (var r in RangeRuns)
+            {
+                sb.Append(Csv(Fmt.DateShort(r.StartedAt))).Append(',')
+                  .Append(Csv(AccountsText(r))).Append(',')
+                  .Append(Csv(Duration(r))).Append(',')
+                  .Append(Csv(IsConfirmed(r) ? CollectedText(r) : "未确认")).Append(',')
+                  .Append(Csv(SkippedText(r))).Append(',')
+                  .Append(Csv(Fmt.StatusLabel(r.Status)))
+                  .AppendLine();
+            }
+            string dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads");
+            Directory.CreateDirectory(dir);
+            string path = Path.Combine(dir, "awaui-history-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".csv");
+            File.WriteAllText(path, sb.ToString(), Encoding.UTF8);
+            AppServices.Store.Toasts.Show("已导出：" + path, "ok");
+        }
+        catch (Exception ex)
+        {
+            AppServices.Store.Toasts.Show("导出失败：" + ex.Message, "warn");
+        }
+    }
+
+    static string Csv(string? s) => "\"" + (s ?? "").Replace("\"", "\"\"") + "\"";
 }

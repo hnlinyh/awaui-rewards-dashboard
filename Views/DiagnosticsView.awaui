@@ -1,99 +1,294 @@
-@* 诊断：错误汇总 + /diagnostics 快照列表 + 文件下载 URL。 *@
-<div class="view-head">
-    <div class="brand-col">
-        <text class="view-title">诊断</text>
-        <text class="view-sub">诊断快照与错误汇总</text>
-    </div>
-    <div class="btn btn-ghost" @onclick="() => _ = AppServices.Store.RefreshAllAsync()"><text>刷新</text></div>
-</div>
+@using System.IO
+@* 诊断：会话状态（账号 + 登录态）+ 故障快照网格。结构与原稿 index.html 1489–1574 行一致。 *@
+<style>
+/* 原稿用 <i> 画浏览器骨架的圆点，这里 <i> 不是合法标签，改用 <span> 承接同一条规则。 */
+.bm-bar span{width:6px;height:6px;border-radius:50%;background:#D5D7DD;display:block}
+</style>
 
-<div class="bento">
-    <div class="card s4 card-col">
-        <text class="section-title">快照目录</text>
-        <div class="kv"><text class="k">目录</text><text class="v mono" style="font-size:11px;">@(Dir ?? "—")</text></div>
-        <div class="kv"><text class="k">数量</text><text class="v">@Entries.Count</text></div>
-        <div class="kv"><text class="k">错误日志</text><text class="v">@ErrorList.Count</text></div>
+<div class="view" id="view-diagnostics">
+    <div class="view-head">
+        <div style="display:flex;flex-direction:column;gap:2px">
+            <text class="view-title">诊断</text>
+            <text class="view-sub">会话状态、故障快照与重生成校验</text>
+        </div>
+        <div class="row-8">
+            <div class="btn btn-sm" @onclick="RefreshSessions"><Icon Name="refresh" /><text>刷新会话</text></div>
+        </div>
     </div>
-    <div class="card s8 card-col">
-        <text class="section-title">错误日志</text>
-        @if (ErrorList.Count == 0)
+
+    <div class="card" style="margin-bottom:20px">
+        <div class="row-between" style="margin-bottom:14px">
+            <div class="section-title"><Icon Name="shield" /><text>会话状态</text></div>
+            <text class="sub">@Accounts.Count 个账号 · @ValidCount 个登录态有效</text>
+        </div>
+
+        @if (Accounts.Count == 0)
         {
-            <div class="empty"><text>暂无错误</text></div>
+            <div class="empty"><Icon Name="users" /><text>暂无账号数据（连接后端后显示）</text></div>
         }
         else
         {
-            @foreach (var e in ErrorList.Take(8))
+            @foreach (var acc in Accounts)
             {
-                <div @key="e.Id" class="log-row error">
-                    <text class="log-ts">@Fmt.TimeShort(e.Ts)</text>
-                    <text class="lvl lvl-error">@e.Level</text>
-                    <text class="log-user">@(e.User ?? "—")</text>
-                    <span class="mod-tag">@(e.Source ?? "—")</span>
-                    <text class="term">@e.Message</text>
+                <div class="session-row" @key="acc.Index">
+                    <div class="avatar @AvatarCls(acc.Index)"><text>@Initial(acc.Email)</text></div>
+                    <div class="track-id">
+                        <text style="font-size:13.5px;font-weight:700">@acc.Email</text>
+                        <text style="font-size:11.5px;color:var(--ink-3)">@LastActivityText(acc)</text>
+                    </div>
+                    @if (SessionValid(acc.Email))
+                    {
+                        <div class="session-pill">
+                            <span class="sp-ico sp-ok"><Icon Name="check" /></span>
+                            <div class="sp-body">
+                                <text style="font-size:12.5px;font-weight:700">会话有效</text>
+                                <text style="font-size:11px;color:var(--ink-3)">更新于 @UpdatedTime(acc.Email)</text>
+                            </div>
+                        </div>
+                        <div class="btn btn-sm" @onclick="ViewConnections"><text>查看</text></div>
+                    }
+                    else
+                    {
+                        <div class="session-pill">
+                            <span class="sp-ico sp-off"><Icon Name="x" /></span>
+                            <div class="sp-body">
+                                <text style="font-size:12.5px;font-weight:700">会话失效</text>
+                                <text style="font-size:11px;color:var(--ink-3)">需要重新登录</text>
+                            </div>
+                        </div>
+                        <div class="btn btn-sm btn-danger" @onclick="() => Regen(acc.Index)"><Icon Name="lock" /><text>重新生成</text></div>
+                    }
                 </div>
             }
         }
     </div>
-</div>
 
-<text class="section-title" style="margin:20px 0 12px;">快照列表</text>
-@if (Entries.Count == 0)
-{
-    <div class="card empty"><text>暂无诊断快照</text></div>
-}
-else
-{
-    <div class="diag-grid">
-        @foreach (var d in Entries)
-        {
-            <div @key="d.Name" class="diag-card">
-                <div class="diag-thumb"><text>@(d.HasScreenshot ? "截图" : "快照")</text></div>
-                <div class="diag-body">
-                    <text class="mono" style="font-weight:700;">@d.Name</text>
-                    <text class="sub">@Fmt.DateShort(d.CreatedAt)</text>
-                    <div class="cluster">
-                        @if (d.HasScreenshot)
+    <div class="row-between" style="margin-bottom:14px">
+        <div class="section-title"><Icon Name="camera" /><text>故障快照</text></div>
+        <text class="sub">@SnapSubtitle</text>
+    </div>
+
+    @if (Entries.Count == 0)
+    {
+        <div class="empty"><Icon Name="camera" /><text>暂无诊断快照</text></div>
+    }
+    else
+    {
+        <div class="diag-grid">
+            @foreach (var d in Entries)
+            {
+                <div class="diag-card" @key="d.Name">
+                    <div class="diag-thumb">
+                        <div class="browser-mock">
+                            <div class="bm-bar"><span></span><span></span><span></span></div>
+                            <div class="bm-body">
+                                <div class="bm-line w60"></div>
+                                <div class="bm-line w80"></div>
+                                <div class="bm-line w40"></div>
+                                <div class="bm-badge"></div>
+                            </div>
+                        </div>
+                        @if (HasShotImage(d.Name))
                         {
-                            <div class="badge b-blue"><text>截图</text></div>
-                        }
-                        @if (d.HasHtml)
-                        {
-                            <div class="badge b-skip"><text>HTML</text></div>
-                        }
-                        @if (d.HasError)
-                        {
-                            <div class="badge b-red"><text>错误</text></div>
+                            <img class="od-media-cover" src="@ShotUri(d.Name)" alt="" style="position:absolute;left:0;top:0;width:100%;height:100%" />
                         }
                     </div>
-                    @if (!string.IsNullOrEmpty(d.Error))
-                    {
-                        <text class="sub" style="color:var(--red-ink);">@d.Error</text>
-                    }
-                    <div class="card-col" style="gap:2px;margin-top:4px;">
-                        @if (d.HasScreenshot)
-                        {
-                            <text class="mono sub" style="font-size:10.5px;word-break:break-all;">@(Url(d.Name, "screenshot.png"))</text>
-                        }
-                        @if (d.HasHtml)
-                        {
-                            <text class="mono sub" style="font-size:10.5px;word-break:break-all;">@(Url(d.Name, "dump.html"))</text>
-                        }
-                        @if (d.HasError)
-                        {
-                            <text class="mono sub" style="font-size:10.5px;word-break:break-all;">@(Url(d.Name, "error.txt"))</text>
-                        }
+                    <div class="diag-body">
+                        <div class="row-8">
+                            <div class="badge @TypeClass(d)"><text>@TypeLabel(d)</text></div>
+                            <text class="dmeta">@Meta(d)</text>
+                        </div>
+                        <text style="font-size:13.5px;font-weight:800;line-height:1.4">@Title(d)</text>
+                        <div class="diag-actions">
+                            <div class="btn btn-sm btn-soft" @onclick="() => OpenLightbox(d.Name)"><Icon Name="eye" /><text>查看快照</text></div>
+                            <div class="btn btn-sm" @onclick="() => _ = Download(d)"><text>下载</text></div>
+                        </div>
                     </div>
                 </div>
-            </div>
-        }
-    </div>
-}
+            }
+        </div>
+    }
+</div>
 
 @code {
-    string? Dir => AppServices.Store.Diagnostics.Value?.Dir;
+    // ---- 数据绑定 ----
+    List<AccountSlotDto> Accounts => AppServices.Store.Accounts.Value;
+    List<SessionRowDto> SessionList => AppServices.Store.Sessions.Value?.Sessions ?? new List<SessionRowDto>();
+    bool DbExists => AppServices.Store.Sessions.Value?.DatabaseExists == true;
     List<DiagnosticEntryDto> Entries => AppServices.Store.Diagnostics.Value?.Entries ?? new List<DiagnosticEntryDto>();
-    List<LogEntryDto> ErrorList => AppServices.Store.Errors.Value;
+    string? Dir => AppServices.Store.Diagnostics.Value?.Dir;
 
-    string Url(string name, string file) =>
-        AppServices.Api.BaseUrl + "/diagnostics/" + Uri.EscapeDataString(name) + "/" + file;
+    int ValidCount => Accounts.Count(a => SessionValid(a.Email));
+
+    string SnapSubtitle => string.IsNullOrEmpty(Dir) ? "点击缩略图放大查看" : "点击缩略图放大查看 · " + Dir;
+
+    SessionRowDto? SessFor(string email) =>
+        SessionList.FirstOrDefault(s => string.Equals(s.Email, email, StringComparison.OrdinalIgnoreCase));
+
+    bool SessionValid(string email) => DbExists && (SessFor(email)?.HasStorageState ?? false);
+
+    string UpdatedTime(string email) => TimeHHmm(SessFor(email)?.UpdatedAt);
+
+    // ---- 账号展示 ----
+    static string AvatarCls(int index) => "av" + (((index - 1) % 4 + 4) % 4 + 1);
+
+    static string Initial(string? email)
+    {
+        if (string.IsNullOrEmpty(email)) return "?";
+        return char.ToUpperInvariant(email[0]).ToString();
+    }
+
+    static string RegionLabel(string? geo) => geo switch
+    {
+        "US" => "美区",
+        "CN" => "国区",
+        "HK" => "港区",
+        "TW" => "台区",
+        null or "" => "—",
+        _ => geo!,
+    };
+
+    static string LastActivityText(AccountSlotDto acc)
+    {
+        var region = RegionLabel(acc.GeoLocale);
+        if (string.IsNullOrEmpty(acc.LastRunAt) || !DateTimeOffset.TryParse(acc.LastRunAt, out var d))
+            return region + " · 尚未运行";
+        return region + " · 最近活动 " + RelativeTime(d);
+    }
+
+    static string RelativeTime(DateTimeOffset d)
+    {
+        var local = d.ToLocalTime();
+        var today = DateTimeOffset.Now.Date;
+        if (local.Date == today) return local.ToString("HH:mm");
+        if (local.Date == today.AddDays(-1)) return "昨天 " + local.ToString("HH:mm");
+        return local.ToString("M-d HH:mm");
+    }
+
+    // ---- 快照展示 ----
+    static string TimeHHmm(string? iso)
+    {
+        if (string.IsNullOrEmpty(iso) || !DateTimeOffset.TryParse(iso, out var d)) return "—";
+        return d.ToLocalTime().ToString("HH:mm");
+    }
+
+    static string TypeLabel(DiagnosticEntryDto d)
+    {
+        var e = (d.Error ?? "").Trim();
+        if (e.Length == 0) return "正常";
+        var lower = e.ToLowerInvariant();
+        if (e.Contains("429") || e.Contains("限流")) return "限流";
+        if (lower.Contains("login") || lower.Contains("session") || e.Contains("登录") || e.Contains("会话")) return "登录失败";
+        if (lower.Contains("selector") || e.Contains("选择器")) return "结构变更";
+        return "运行错误";
+    }
+
+    static string TypeClass(DiagnosticEntryDto d) => TypeLabel(d) switch
+    {
+        "正常" => "b-green",
+        "限流" => "b-orange",
+        "结构变更" => "b-orange",
+        _ => "b-red",
+    };
+
+    static string Title(DiagnosticEntryDto d) =>
+        string.IsNullOrWhiteSpace(d.Error) ? d.Name : d.Error!;
+
+    static string Meta(DiagnosticEntryDto d)
+    {
+        var t = TimeHHmm(d.CreatedAt);
+        var acc = AccountOf(d);
+        return string.IsNullOrEmpty(acc) ? t : t + " · " + acc;
+    }
+
+    static string AccountOf(DiagnosticEntryDto d)
+    {
+        var name = d.Name ?? "";
+        int us = name.LastIndexOf('_');
+        if (us >= 0 && us < name.Length - 1)
+        {
+            var seg = name.Substring(us + 1).Trim();
+            if (seg.Length > 0 && seg.Any(char.IsLetter)) return seg;
+        }
+        var err = d.Error ?? "";
+        int at = err.IndexOf('@');
+        if (at > 0)
+        {
+            int start = at - 1;
+            while (start >= 0 && (char.IsLetterOrDigit(err[start]) || err[start] == '.' || err[start] == '-' || err[start] == '_')) start--;
+            start++;
+            return err.Substring(start, at - start);
+        }
+        return "";
+    }
+
+    // ---- 文件地址 ----
+    // 截图不能直接用后端的 http 地址（AwAUI 的图片只认 data:），由 Store 取回字节后以 data URI 内嵌。
+    string ShotUri(string? name) =>
+        name is not null && AppServices.Store.ShotImages.Value.TryGetValue(name, out var u) ? u : "";
+
+    bool HasShotImage(string? name) => ShotUri(name).Length > 0;
+
+    // 缩略图要截图字节：挂载时以及快照列表变化时，为最近的带截图条目预取（最多 12 条）。
+    IDisposable? _shots;
+
+    protected override void OnMount()
+    {
+        _shots = Reactive.Effect(() =>
+        {
+            int n = 0;
+            foreach (var d in Entries)
+            {
+                if (d.HasScreenshot && !string.IsNullOrEmpty(d.Name) && n++ < 12) _ = AppServices.Store.EnsureShotAsync(d.Name!);
+            }
+        });
+    }
+
+    protected override void OnUnmount() => _shots?.Dispose();
+
+    // ---- 动作 ----
+    void RefreshSessions()
+    {
+        _ = AppServices.Store.RefreshSessionsAsync();
+        _ = AppServices.Store.RefreshAllAsync();
+    }
+
+    void ViewConnections() => AppServices.Store.View.Value = "connections";
+
+    void Regen(int index) => AppServices.Store.RegenRequest.Value = index;
+
+    void OpenLightbox(string name)
+    {
+        _ = AppServices.Store.EnsureShotAsync(name);
+        AppServices.Store.LightboxRequest.Value = name;
+    }
+
+    /// <summary>把该快照目录里后端现有的文件（截图 / 错误 / 元数据 / HTML）存到「下载\快照名\」下。</summary>
+    async Task Download(DiagnosticEntryDto d)
+    {
+        string name = string.IsNullOrEmpty(d.Name) ? "snapshot" : d.Name!;
+        string dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads", name);
+        int saved = 0;
+        try
+        {
+            foreach (var file in SnapshotFiles)
+            {
+                var bytes = await AppServices.Api.GetFileBytesAsync("diagnostics/" + Uri.EscapeDataString(name) + "/" + file).ConfigureAwait(false);
+                if (bytes is null || bytes.Length == 0) continue;
+                Directory.CreateDirectory(dir);
+                await File.WriteAllBytesAsync(Path.Combine(dir, file), bytes).ConfigureAwait(false);
+                saved++;
+            }
+        }
+        catch (Exception ex)
+        {
+            AppServices.Store.Toasts.Show("下载失败：" + ex.Message, "warn");
+            return;
+        }
+        if (saved == 0) AppServices.Store.Toasts.Show("该快照没有可下载的文件", "info");
+        else AppServices.Store.Toasts.Show("已保存 " + saved + " 个文件到 " + dir, "ok");
+    }
+
+    /// <summary>后端 /diagnostics/:name/:file 只认这四个文件名。</summary>
+    static readonly string[] SnapshotFiles = { "screenshot.png", "error.txt", "metadata.json", "dump.html" };
 }

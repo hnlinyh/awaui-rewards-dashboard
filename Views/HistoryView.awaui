@@ -9,10 +9,17 @@
             <text class="view-sub">近 @Range 天积分收益走势与运行记录</text>
         </div>
         <div class="row-8">
-            <div class="seg" role="group" aria-label="时间范围">
-                <div class="seg-btn @(Range == 7 ? "active" : "")" @onclick="() => SetRange(7)"><text>7 天</text></div>
-                <div class="seg-btn @(Range == 14 ? "active" : "")" @onclick="() => SetRange(14)"><text>14 天</text></div>
-                <div class="seg-btn @(Range == 30 ? "active" : "")" @onclick="() => SetRange(30)"><text>30 天</text></div>
+            <div class="seg @(_segPlaced.Value ? "thumb-on" : "") @(_segPreview.Value != 0 ? "previewing" : "")" role="group" aria-label="时间范围" @ref="_segIndicator.Box">
+                <span class="seg-thumb" @ref="_segIndicator.Thumb"></span>
+                <div class="seg-btn @(Range == 7 ? "active" : "") @(_segPreview.Value == 7 ? "preview" : "")"
+                     @onpointerdown="e => OnSegDown(e, 7)" @onpointerleave="OnSegLeave" @onpointercancel="OnSegCancel" @onpointerup="OnSegUp"
+                     @onclick="() => SetRange(7)"><text>7 天</text></div>
+                <div class="seg-btn @(Range == 14 ? "active" : "") @(_segPreview.Value == 14 ? "preview" : "")"
+                     @onpointerdown="e => OnSegDown(e, 14)" @onpointerleave="OnSegLeave" @onpointercancel="OnSegCancel" @onpointerup="OnSegUp"
+                     @onclick="() => SetRange(14)"><text>14 天</text></div>
+                <div class="seg-btn @(Range == 30 ? "active" : "") @(_segPreview.Value == 30 ? "preview" : "")"
+                     @onpointerdown="e => OnSegDown(e, 30)" @onpointerleave="OnSegLeave" @onpointercancel="OnSegCancel" @onpointerup="OnSegUp"
+                     @onclick="() => SetRange(30)"><text>30 天</text></div>
             </div>
             <div class="btn btn-sm" @onclick="ExportCsv"><Icon Name="download" /><text>导出 CSV</text></div>
         </div>
@@ -67,7 +74,7 @@
                 {
                     @foreach (var run in RangeRuns)
                     {
-                        <div class="tr" @key="RunKey(run)" @onclick="() => Toggle(RunKey(run))">
+                        <div class="tr @(IsOpen(RunKey(run)) ? "row-open" : "")" @key="RunKey(run)" @onclick="() => Toggle(RunKey(run))">
                             <text class="td mono">@Fmt.DateShort(run.StartedAt)</text>
                             <text class="td">@AccountsText(run)</text>
                             <text class="td num">@Duration(run)</text>
@@ -82,21 +89,22 @@
                             <text class="td num">@SkippedText(run)</text>
                             <div class="td"><div class="@Fmt.StatusBadgeClass(run.Status)"><text>@Fmt.StatusLabel(run.Status)</text></div></div>
                         </div>
-                        @if (IsOpen(RunKey(run)))
-                        {
-                            <div class="tr detail-row" @key="@(RunKey(run) + ":detail")">
-                                <div class="td" style="grid-column:1/-1">
-                                    <div class="run-detail">
-                                        <div class="rd-grid">
-                                            <div class="sg-item"><div class="sgl"><text>桌面搜索</text></div><div class="sgv"><text>@Detail(run).Desktop</text></div></div>
-                                            <div class="sg-item"><div class="sgl"><text>移动搜索</text></div><div class="sgv"><text>@Detail(run).Mobile</text></div></div>
-                                            <div class="sg-item"><div class="sgl"><text>每日任务</text></div><div class="sgv"><text>@Detail(run).Tasks</text></div></div>
-                                            <div class="sg-item"><div class="sgl"><text>连签奖励</text></div><div class="sgv"><text>@Detail(run).Checkin</text></div></div>
+                        <div class="tr detail-row @(IsOpen(RunKey(run)) ? "open" : "")" @key="@(RunKey(run) + ":detail")">
+                            <div class="detail-td">
+                                <div class="detail-fold">
+                                    <div class="detail-fold-in">
+                                        <div class="run-detail">
+                                            <div class="rd-grid">
+                                                <div class="sg-item"><div class="sgl"><text>桌面搜索</text></div><div class="sgv"><text>@Detail(run).Desktop</text></div></div>
+                                                <div class="sg-item"><div class="sgl"><text>移动搜索</text></div><div class="sgv"><text>@Detail(run).Mobile</text></div></div>
+                                                <div class="sg-item"><div class="sgl"><text>每日任务</text></div><div class="sgv"><text>@Detail(run).Tasks</text></div></div>
+                                                <div class="sg-item"><div class="sgl"><text>连签奖励</text></div><div class="sgv"><text>@Detail(run).Checkin</text></div></div>
+                                            </div>
                                         </div>
                                     </div>
                                 </div>
                             </div>
-                        }
+                        </div>
                     }
                 }
             </div>
@@ -107,6 +115,9 @@
 @code {
     readonly State<int> _range = new(14);
     readonly State<List<string>> _open = new(new List<string>());
+    readonly SlidingIndicator _segIndicator = new();
+    readonly State<bool> _segPlaced = new(false);
+    readonly State<int> _segPreview = new(0);
 
     // 模型缓存：历史列表引用 / 范围 / 夜间模式 / 文字引擎就绪任一变化才重新聚合与解析 SVG。
     readonly State<int> _textTick = new(0);
@@ -119,7 +130,27 @@
     int Range => _range.Value;
 
     // 首次 Build 时组件还没挂载（Root 为空），图表是在没有文字引擎的选项下解析的：挂载后补上并重算一次。
-    protected override void OnMount() => _textTick.Value++;
+    protected override void OnMount()
+    {
+        _textTick.Value++;
+        _segIndicator.Attach(Root, () => _segPlaced.Value = _segIndicator.IsPlaced);
+    }
+
+    protected override void OnUnmount() => _segIndicator.Dispose();
+
+    void OnSegDown(AwAUI.UI.PointerEvent e, int n)
+    {
+        if (_segIndicator.OnItemPointerDown(e) is not null) _segPreview.Value = n;
+    }
+
+    void OnSegLeave(AwAUI.UI.PointerEvent e)
+    {
+        _segIndicator.OnItemPointerLeave(e);
+        if ((e.Buttons & AwAUI.Platform.PointerButtons.Left) != 0) _segPreview.Value = 0;
+    }
+
+    void OnSegCancel() { _segIndicator.OnItemPointerCancel(); _segPreview.Value = 0; }
+    void OnSegUp() { _segIndicator.OnItemPointerUp(); _segPreview.Value = 0; }
 
     HistoryChartModel Model
     {
@@ -141,7 +172,12 @@
         }
     }
 
-    void SetRange(int n) => _range.Value = n;
+    void SetRange(int n)
+    {
+        _segPreview.Value = 0;
+        _range.Value = n;
+        _segIndicator.NotifyActiveChanged(Root);
+    }
 
     List<RunHistoryDto> RangeRuns
     {

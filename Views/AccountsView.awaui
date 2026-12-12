@@ -3,11 +3,6 @@
 <style>
 /* 原稿用原生 <b>/<h2>/<p> 与原生 checkbox，这里用自绘元素补齐，类名尽量贴近原稿。 */
 .acc-title .acc-name { font-size:16px; letter-spacing:-.2px; font-weight:700; }
-.check .box { width:17px; height:17px; border-radius:5px; border:1.8px solid var(--line-2); background:#fff; display:inline-grid; place-items:center; flex:none; box-sizing:border-box; transition:background var(--dur),border-color var(--dur); }
-.check .box.on { background:var(--blue); border-color:var(--blue); }
-.check .box.on::after { content:""; width:8px; height:4px; border-left:2.2px solid #fff; border-bottom:2.2px solid #fff; transform:rotate(-45deg); margin-top:-2px; }
-.seg .seg-btn { border:none; background:transparent; padding:6px 13px; border-radius:var(--r-pill); font-size:12.5px; font-weight:700; color:var(--ink-3); cursor:pointer; white-space:nowrap; transition:background var(--dur),color var(--dur); }
-.seg .seg-btn.active { background:#fff; color:var(--ink); box-shadow:var(--shadow-sm); }
 .modal-head .m-title { font-size:19px; font-weight:800; letter-spacing:-.3px; }
 .modal-head .m-desc { font-size:13px; color:var(--ink-3); line-height:1.55; }
 /* 弹窗表单：原稿无这些类，按约定沿用旧实现的栅格布局，这里兜底一份，防止样式表未包含时表单串行。 */
@@ -33,11 +28,20 @@
         <div class="check" @onclick="ToggleAll"><span class="box @(AllSelected ? "on" : "")"></span><text>全选</text></div>
         <text class="sub">已选 @SelectedCount 个</text>
         <div class="spacer"></div>
-        <div class="seg" role="group" aria-label="筛选">
-            <div class="seg-btn @(_filter.Value == "all" ? "active" : "")" @onclick="FilterAll"><text>全部</text></div>
-            <div class="seg-btn @(_filter.Value == "running" ? "active" : "")" @onclick="FilterRunning"><text>运行中</text></div>
-            <div class="seg-btn @(_filter.Value == "completed" ? "active" : "")" @onclick="FilterCompleted"><text>已完成</text></div>
-            <div class="seg-btn @(_filter.Value == "error" ? "active" : "")" @onclick="FilterError"><text>异常</text></div>
+        <div class="seg @(_segPlaced.Value ? "thumb-on" : "") @(_segPreview.Value != null ? "previewing" : "")" role="group" aria-label="筛选" @ref="_segIndicator.Box">
+            <span class="seg-thumb" @ref="_segIndicator.Thumb"></span>
+            <div class="seg-btn @(_filter.Value == "all" ? "active" : "") @(_segPreview.Value == "all" ? "preview" : "")"
+                 @onpointerdown='e => OnSegDown(e, "all")' @onpointerleave="OnSegLeave" @onpointercancel="OnSegCancel" @onpointerup="OnSegUp"
+                 @onclick="FilterAll"><text>全部</text></div>
+            <div class="seg-btn @(_filter.Value == "running" ? "active" : "") @(_segPreview.Value == "running" ? "preview" : "")"
+                 @onpointerdown='e => OnSegDown(e, "running")' @onpointerleave="OnSegLeave" @onpointercancel="OnSegCancel" @onpointerup="OnSegUp"
+                 @onclick="FilterRunning"><text>运行中</text></div>
+            <div class="seg-btn @(_filter.Value == "completed" ? "active" : "") @(_segPreview.Value == "completed" ? "preview" : "")"
+                 @onpointerdown='e => OnSegDown(e, "completed")' @onpointerleave="OnSegLeave" @onpointercancel="OnSegCancel" @onpointerup="OnSegUp"
+                 @onclick="FilterCompleted"><text>已完成</text></div>
+            <div class="seg-btn @(_filter.Value == "error" ? "active" : "") @(_segPreview.Value == "error" ? "preview" : "")"
+                 @onpointerdown='e => OnSegDown(e, "error")' @onpointerleave="OnSegLeave" @onpointercancel="OnSegCancel" @onpointerup="OnSegUp"
+                 @onclick="FilterError"><text>异常</text></div>
         </div>
         <div class="btn btn-sm btn-soft @(AppServices.Store.IsRunning ? "disabled" : "")" @onclick="BulkRun"><Icon Name="play" /><text>批量执行</text></div>
     </div>
@@ -88,7 +92,8 @@
                     </div>
                     <Icon Name="chevron" Cls="acc-chevron" Style="--od-icon-size:20px" />
                 </div>
-                <div class="acc-body @(IsOpen(card) ? "" : "hidden")">
+                <div class="acc-fold">
+                    <div class="acc-body">
                     <div>
                         @if (card.HasStreak)
                         {
@@ -178,6 +183,7 @@
                             <div class="btn btn-sm" @onclick="() => OpenEdit(card.Index)"><text>编辑</text></div>
                             <div class="btn btn-sm btn-danger" @onclick="() => AskDelete(card.Index, card.Email)"><text>删除</text></div>
                         </div>
+                        </div>
                     </div>
                 </div>
             </div>
@@ -185,9 +191,10 @@
     </div>
 </div>
 
-@if (_editorOpen.Value)
+@if (EditorMounted)
 {
-    <div class="modal-scrim">
+    <div class="modal-scrim @(EditorLeaving ? "leaving" : "")">
+        <div class="modal-backdrop" @onclick="CloseEditor"></div>
         <div class="modal" style="width:560px;">
             <div class="modal-head">
                 <div class="modal-ico warn"><Icon Name="edit" /></div>
@@ -231,9 +238,10 @@
     </div>
 }
 
-@if (_deleteIndex.Value > 0)
+@if (DeleteMounted)
 {
-    <div class="modal-scrim">
+    <div class="modal-scrim @(DeleteLeaving ? "leaving" : "")">
+        <div class="modal-backdrop" @onclick="CancelDelete"></div>
         <div class="modal">
             <div class="modal-head">
                 <div class="modal-ico danger"><Icon Name="alert" /></div>
@@ -331,11 +339,56 @@
         return list;
     }
 
+    // 动效状态
+    readonly SlidingIndicator _segIndicator = new();
+    readonly State<bool> _segPlaced = new(false);
+    readonly State<string?> _segPreview = new((string?)null);
+    readonly ExitGate _editorGate = new();
+    readonly State<int> _editorTick = new(0);
+    readonly ExitGate _deleteGate = new();
+    readonly State<int> _deleteTick = new(0);
+
+    bool EditorMounted { get { _ = _editorTick.Value; return _editorGate.Mounted; } }
+    bool EditorLeaving { get { _ = _editorTick.Value; return _editorGate.Leaving; } }
+    bool DeleteMounted { get { _ = _deleteTick.Value; return _deleteGate.Mounted; } }
+    bool DeleteLeaving { get { _ = _deleteTick.Value; return _deleteGate.Leaving; } }
+
+    protected override void OnMount() =>
+        _segIndicator.Attach(Root, () => _segPlaced.Value = _segIndicator.IsPlaced);
+
+    protected override void OnUnmount()
+    {
+        _segIndicator.Dispose();
+        _editorGate.Dispose();
+        _deleteGate.Dispose();
+    }
+
+    void OnSegDown(AwAUI.UI.PointerEvent e, string key)
+    {
+        if (_segIndicator.OnItemPointerDown(e) is not null) _segPreview.Value = key;
+    }
+
+    void OnSegLeave(AwAUI.UI.PointerEvent e)
+    {
+        _segIndicator.OnItemPointerLeave(e);
+        if ((e.Buttons & AwAUI.Platform.PointerButtons.Left) != 0) _segPreview.Value = null;
+    }
+
+    void OnSegCancel() { _segIndicator.OnItemPointerCancel(); _segPreview.Value = null; }
+    void OnSegUp() { _segIndicator.OnItemPointerUp(); _segPreview.Value = null; }
+
     // ---- 交互 ----
-    void FilterAll() => _filter.Value = "all";
-    void FilterRunning() => _filter.Value = "running";
-    void FilterCompleted() => _filter.Value = "completed";
-    void FilterError() => _filter.Value = "error";
+    void SetFilter(string f)
+    {
+        _segPreview.Value = null;
+        _filter.Value = f;
+        _segIndicator.NotifyActiveChanged(Root);
+    }
+
+    void FilterAll() => SetFilter("all");
+    void FilterRunning() => SetFilter("running");
+    void FilterCompleted() => SetFilter("completed");
+    void FilterError() => SetFilter("error");
 
     void ToggleOpen(AccountsCard card)
     {
@@ -438,6 +491,7 @@
         _geo.Value = "CN";
         _lang.Value = "zh-CN";
         _editorOpen.Value = true;
+        _editorGate.Open(() => _editorTick.Value++);
     }
 
     void OpenEdit(int index)
@@ -455,9 +509,14 @@
         _geo.Value = acc.GeoLocale;
         _lang.Value = acc.LangCode;
         _editorOpen.Value = true;
+        _editorGate.Open(() => _editorTick.Value++);
     }
 
-    void CloseEditor() => _editorOpen.Value = false;
+    void CloseEditor()
+    {
+        _editorOpen.Value = false;
+        _editorGate.Close(Root, 155, () => _editorTick.Value++);
+    }
 
     void SaveAccount() => _ = SaveAccountAsync();
 
@@ -483,21 +542,22 @@
             AppServices.Store.Toasts.Show("邮箱格式不正确", "warn");
             return;
         }
-        if (await AppServices.Store.SaveAccountAsync(input)) _editorOpen.Value = false;
+        if (await AppServices.Store.SaveAccountAsync(input)) CloseEditor();
     }
 
     void AskDelete(int index, string email)
     {
         _deleteIndex.Value = index;
         _deleteEmail.Value = email;
+        _deleteGate.Open(() => _deleteTick.Value++);
     }
 
-    void CancelDelete() => _deleteIndex.Value = 0;
+    void CancelDelete() => _deleteGate.Close(Root, 155, () => { _deleteIndex.Value = 0; _deleteTick.Value++; });
 
     void ConfirmDelete()
     {
         int index = _deleteIndex.Value;
-        _deleteIndex.Value = 0;
+        CancelDelete();
         _ = AppServices.Store.DeleteAccountAsync(index);
     }
 }

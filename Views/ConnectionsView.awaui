@@ -44,7 +44,7 @@
                 <div class="perm @(Healthy ? "on" : "off")"><span class="pi"><Icon Name="@(Healthy ? "check" : "x")" /></span><text>截图</text></div>
             </div>
             <div class="node-actions">
-                <div class="btn btn-sm btn-soft" @onclick="TestLatency"><Icon Name="activity" /><text>测试</text></div>
+                <div class="btn btn-sm btn-soft" @onclick="TestLatency"><Icon Name="activity" Cls="@LatencyPulseClass" /><text>测试</text></div>
             </div>
         </div>
 
@@ -84,7 +84,7 @@
             <div class="row-8">
                 <div class="badge b-skip"><text>@SessionCount 行 · @AccountCount 个账号</text></div>
                 <div class="btn btn-sm btn-soft" @onclick="RegenAll"><Icon Name="lock" /><text>重新生成会话</text></div>
-                <div class="btn btn-sm" @onclick="RefreshSessions"><text>刷新会话</text></div>
+                <div class="btn btn-sm" @onclick="RefreshSessions"><Icon Name="refresh" Cls="@RefreshSpinClass" /><text>刷新会话</text></div>
             </div>
         </div>
 
@@ -170,12 +170,47 @@
         return "av" + (((h % 4) + 4) % 4 + 1);
     }
 
+    readonly SpinTracker _latencySpin = new();
+    readonly State<int> _latencyTick = new(0);
+    readonly SpinTracker _refreshSpin = new();
+    readonly State<int> _refreshTick = new(0);
+
+    bool TestingLatency { get { _ = _latencyTick.Value; return _latencySpin.Spinning; } }
+    string LatencyPulseClass => TestingLatency ? "pulse-icon" : "";
+    string RefreshSpinClass { get { _ = _refreshTick.Value; return _refreshSpin.Spinning ? "spin-icon" : ""; } }
+
+    protected override void OnUnmount()
+    {
+        _latencySpin.Dispose();
+        _refreshSpin.Dispose();
+    }
+
     // ---- 动作 ----
-    void TestLatency() => _ = AppServices.Store.MeasureLatencyAsync();
+    void TestLatency()
+    {
+        _latencySpin.Start(() => _latencyTick.Value++);
+        _ = TestLatencyAsync();
+    }
+
+    async Task TestLatencyAsync()
+    {
+        try { await AppServices.Store.MeasureLatencyAsync(); }
+        finally { _latencySpin.Stop(Root, () => _latencyTick.Value++, periodMs: 900); }
+    }
 
     void RegenAll() => AppServices.Store.RegenRequest.Value = -1;
 
-    void RefreshSessions() => _ = AppServices.Store.RefreshSessionsAsync();
+    void RefreshSessions()
+    {
+        _refreshSpin.Start(() => _refreshTick.Value++);
+        _ = RefreshSessionsAsync();
+    }
+
+    async Task RefreshSessionsAsync()
+    {
+        try { await AppServices.Store.RefreshSessionsAsync(); }
+        finally { _refreshSpin.Stop(Root, () => _refreshTick.Value++); }
+    }
 
     void DeleteSession(string email) => _ = AppServices.Store.DeleteSessionAsync(email);
 }

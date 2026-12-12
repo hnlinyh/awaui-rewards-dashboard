@@ -9,7 +9,7 @@
         </div>
         <div class="row-8">
             <text class="sub">@("更新于 " + UpdatedText)</text>
-            <div class="btn btn-sm" @onclick="() => _ = AppServices.Store.RefreshAllAsync()"><Icon Name="refresh" /><text>刷新</text></div>
+            <div class="btn btn-sm" @onclick="OnRefresh"><Icon Name="refresh" Cls="@RefreshSpinClass" /><text>刷新</text></div>
         </div>
     </div>
 
@@ -193,6 +193,25 @@
     List<AccountSlotDto> Accs => AppServices.Store.Accounts.Value;
     List<PointsAccountDto> PointAccs => P?.Accounts ?? new();
     bool Dark => AppServices.Store.Dark.Value;
+
+    readonly SpinTracker _refreshSpin = new();
+    readonly State<int> _refreshTick = new(0);
+
+    string RefreshSpinClass { get { _ = _refreshTick.Value; return _refreshSpin.Spinning ? "spin-icon" : ""; } }
+
+    void OnRefresh()
+    {
+        _refreshSpin.Start(() => _refreshTick.Value++);
+        _ = RefreshAsync();
+    }
+
+    async Task RefreshAsync()
+    {
+        try { await AppServices.Store.RefreshAllAsync(); }
+        finally { _refreshSpin.Stop(Root, () => _refreshTick.Value++); }
+    }
+
+    protected override void OnUnmount() => _refreshSpin.Dispose();
 
     string UpdatedText => OverviewHelp.TimeHm(P?.UpdatedAt);
 

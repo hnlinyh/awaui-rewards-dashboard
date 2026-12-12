@@ -8,7 +8,7 @@
         </div>
     </div>
 
-    <div class="save-head">
+    <div class="save-head @(_saveFlash.Value ? "flash-saved" : "")">
         <Icon Name="save" Style="--od-icon-size:18px;color:var(--ink-3)" />
         <text style="font-size:14px;font-weight:700">@HeadText</text>
         <div class="@BadgeClass"><text>@BadgeText</text></div>
@@ -77,9 +77,14 @@
     <div class="card">
         <div class="section-title" style="margin-bottom:6px"><Icon Name="bell" /><text>运行与日志</text></div>
         <div class="field-row"><div class="fr-label"><text style="font-size:13.5px;font-weight:700">运行模式</text><text style="font-size:11.5px;color:var(--ink-3)">浏览器自动化或直接调用 API</text></div>
-            <div class="seg">
-                <div class="seg-btn @(_rewardsMode.Value == Keys.ModeBrowser ? "active" : "")" @onclick="() => SetMode(Keys.ModeBrowser)"><text>浏览器</text></div>
-                <div class="seg-btn @(_rewardsMode.Value == Keys.ModeApi ? "active" : "")" @onclick="() => SetMode(Keys.ModeApi)"><text>API</text></div>
+            <div class="seg @(_segPlaced.Value ? "thumb-on" : "") @(_segPreview.Value != null ? "previewing" : "")" @ref="_segIndicator.Box">
+                <span class="seg-thumb" @ref="_segIndicator.Thumb"></span>
+                <div class="seg-btn @(_rewardsMode.Value == Keys.ModeBrowser ? "active" : "") @(_segPreview.Value == Keys.ModeBrowser ? "preview" : "")"
+                     @onpointerdown="e => OnSegDown(e, Keys.ModeBrowser)" @onpointerleave="OnSegLeave" @onpointercancel="OnSegCancel" @onpointerup="OnSegUp"
+                     @onclick="() => SetMode(Keys.ModeBrowser)"><text>浏览器</text></div>
+                <div class="seg-btn @(_rewardsMode.Value == Keys.ModeApi ? "active" : "") @(_segPreview.Value == Keys.ModeApi ? "preview" : "")"
+                     @onpointerdown="e => OnSegDown(e, Keys.ModeApi)" @onpointerleave="OnSegLeave" @onpointercancel="OnSegCancel" @onpointerup="OnSegUp"
+                     @onclick="() => SetMode(Keys.ModeApi)"><text>API</text></div>
             </div>
         </div>
         <div class="field-row"><div class="fr-label"><text style="font-size:13.5px;font-weight:700">调试日志</text><text style="font-size:11.5px;color:var(--ink-3)">记录详细调试输出</text></div><div class="toggle @(Bool(Keys.DebugLogs) ? "on" : "")" @onclick="() => ToggleBool(Keys.DebugLogs)"><span class="tr"><span class="knob"></span></span></div></div>
@@ -98,14 +103,14 @@
             </div>
             @if (_confirmClear.Value)
             {
-                <div class="confirm-row">
+                <div class="confirm-row" @key="1">
                     <div class="btn btn-sm" @onclick="CancelClear"><text>取消</text></div>
                     <div class="btn btn-sm btn-danger" @onclick="() => _ = ConfirmClearAsync()"><text>确认清除（@SessionCount 个账号）</text></div>
                 </div>
             }
             else
             {
-                <div class="confirm-row">
+                <div class="confirm-row" @key="0">
                     <div class="btn btn-sm btn-danger" @onclick="AskClear"><Icon Name="trash" /><text>清除会话</text></div>
                 </div>
             }
@@ -222,7 +227,12 @@
     readonly State<string> _rewardsMode = new("browser");
     readonly State<string> _dirty = new("clean"); // clean | dirty | saved
     readonly State<bool> _confirmClear = new(false);
+    readonly State<bool> _saveFlash = new(false);
+    readonly SlidingIndicator _segIndicator = new();
+    readonly State<bool> _segPlaced = new(false);
+    readonly State<string?> _segPreview = new((string?)null);
     IDisposable? _seed;
+    IDisposable? _flashTimer;
     bool _seeded;
     string _seededRev = "";
 
@@ -278,9 +288,25 @@
 
     void SetMode(string mode)
     {
+        _segPreview.Value = null;
         _rewardsMode.Value = mode;
         _dirty.Value = "dirty";
+        _segIndicator.NotifyActiveChanged(Root);
     }
+
+    void OnSegDown(AwAUI.UI.PointerEvent e, string mode)
+    {
+        if (_segIndicator.OnItemPointerDown(e) is not null) _segPreview.Value = mode;
+    }
+
+    void OnSegLeave(AwAUI.UI.PointerEvent e)
+    {
+        _segIndicator.OnItemPointerLeave(e);
+        if ((e.Buttons & AwAUI.Platform.PointerButtons.Left) != 0) _segPreview.Value = null;
+    }
+
+    void OnSegCancel() { _segIndicator.OnItemPointerCancel(); _segPreview.Value = null; }
+    void OnSegUp() { _segIndicator.OnItemPointerUp(); _segPreview.Value = null; }
 
     void ApplyPreset(IReadOnlyDictionary<string, string> values)
     {
@@ -292,6 +318,7 @@
 
     protected override void OnMount()
     {
+        _segIndicator.Attach(Root, () => _segPlaced.Value = _segIndicator.IsPlaced);
         _seed = Reactive.Effect(() =>
         {
             var root = AppServices.Store.Config.Value;
@@ -301,10 +328,16 @@
             _seeded = true;
             _seededRev = rev;
             ApplyServerConfig(cfg);
+            _segIndicator.NotifyActiveChanged(Root);
         });
     }
 
-    protected override void OnUnmount() => _seed?.Dispose();
+    protected override void OnUnmount()
+    {
+        _seed?.Dispose();
+        _flashTimer?.Dispose();
+        _segIndicator.Dispose();
+    }
 
     void ApplyServerConfig(JsonNode? cfg)
     {
@@ -366,7 +399,34 @@
         SetPath(patch, Keys.Mode, JsonValue.Create(_rewardsMode.Value));
 
         bool ok = await AppServices.Store.SaveConfigAsync(patch);
-        if (ok) _dirty.Value = "saved";
+        if (ok)
+        {
+            _dirty.Value = "saved";
+            _flashTimer?.Dispose();
+            _flashTimer = null;
+            if (_saveFlash.Value)
+            {
+                _saveFlash.Value = false;
+                _flashTimer = Root?.Clock?.Schedule(TimeSpan.FromMilliseconds(20), () =>
+                {
+                    _saveFlash.Value = true;
+                    _flashTimer = Root?.Clock?.Schedule(TimeSpan.FromMilliseconds(780), () =>
+                    {
+                        _flashTimer = null;
+                        _saveFlash.Value = false;
+                    });
+                });
+            }
+            else
+            {
+                _saveFlash.Value = true;
+                _flashTimer = Root?.Clock?.Schedule(TimeSpan.FromMilliseconds(780), () =>
+                {
+                    _flashTimer = null;
+                    _saveFlash.Value = false;
+                });
+            }
+        }
     }
 
     static JsonNode? GetPath(JsonNode? root, string path)

@@ -14,24 +14,31 @@
                             <text class="brand-sub">Microsoft Rewards · v5-china</text>
                         </div>
                     </div>
-                    <div class="pillnav">
+                    <div class="pillnav @(_navPlaced.Value ? "hl-on" : "") @(_navPreview.Value != null ? "previewing" : "")" @ref="_navIndicator.Box">
+                        <span class="pillnav-hl" @ref="_navIndicator.Thumb"></span>
                         @foreach (var nav in NavItems)
                         {
-                            <div @key="nav.Id" class="pill @(AppServices.Store.View.Value == nav.Id ? "active" : "")" @onclick="() => Go(nav.Id)">
+                            <div @key="nav.Id"
+                                 class="pill @(AppServices.Store.View.Value == nav.Id ? "active" : "") @(_navPreview.Value == nav.Id ? "preview" : "")"
+                                 @onpointerdown="e => OnNavPointerDown(e, nav.Id)"
+                                 @onpointerleave="OnNavPointerLeave"
+                                 @onpointercancel="OnNavPointerCancel"
+                                 @onpointerup="OnNavPointerUp"
+                                 @onclick="() => Go(nav.Id)">
                                 <Icon Name="@nav.Glyph" />
                                 <text>@nav.Label</text>
                             </div>
                         }
                     </div>
                     <div class="topbar-tools">
-                        <div class="field-pill select">
+                        <div class="field-pill select @(AccountMenuDesired ? "open" : "")" @ref="_accountTrigger">
                             <div class="select-trigger" @onclick="ToggleAccountMenu">
                                 <text>@AccountContextLabel</text>
                                 <Icon Name="chevron" Cls="select-caret" />
                             </div>
-                            @if (AccountMenuOpen)
+                            @if (AccountMenuMounted)
                             {
-                                <div class="menu">
+                                <div class="menu @(AccountMenuLeaving ? "leaving" : "")" style="--ox:@_accountMenuOx.Value" @ref="_accountMenu">
                                     <div class="menu-item @(IsAccountContext("all") ? "active" : "")" @onclick="SelectAllAccounts"><text>全部账号 · @Accounts.Count</text></div>
                                     @foreach (var acc in Accounts)
                                     {
@@ -69,7 +76,7 @@
                     <div class="run-actions">
                         <div class="btn btn-primary @(CanStart ? "" : "disabled")" @onclick="() => OnStart()"><Icon Name="play" /><text>开始</text></div>
                         <div class="btn btn-danger @(CanStop ? "" : "disabled")" @onclick="() => OnStop()"><Icon Name="stop" /><text>停止</text></div>
-                        <div class="btn" @onclick="() => _ = AppServices.Store.RefreshAllAsync()"><Icon Name="refresh" /><text>刷新状态</text></div>
+                        <div class="btn" @onclick="OnRefreshStatus"><Icon Name="refresh" Cls="@RefreshSpinClass" /><text>刷新状态</text></div>
                     </div>
                 </div>
             </div>
@@ -84,46 +91,48 @@
             }
 
             <div class="main">
-                @if (AppServices.Store.View.Value == "overview")
-                {
-                    <OverviewView />
-                }
-                else if (AppServices.Store.View.Value == "accounts")
-                {
-                    <AccountsView />
-                }
-                else if (AppServices.Store.View.Value == "logs")
-                {
-                    <LogsView />
-                }
-                else if (AppServices.Store.View.Value == "history")
-                {
-                    <HistoryView />
-                }
-                else if (AppServices.Store.View.Value == "config")
-                {
-                    <ConfigView />
-                }
-                else if (AppServices.Store.View.Value == "diagnostics")
-                {
-                    <DiagnosticsView />
-                }
-                else
-                {
-                    <ConnectionsView />
-                }
+                <div class="view-stage" @key="AppServices.Store.View.Value">
+                    @if (AppServices.Store.View.Value == "overview")
+                    {
+                        <OverviewView />
+                    }
+                    else if (AppServices.Store.View.Value == "accounts")
+                    {
+                        <AccountsView />
+                    }
+                    else if (AppServices.Store.View.Value == "logs")
+                    {
+                        <LogsView />
+                    }
+                    else if (AppServices.Store.View.Value == "history")
+                    {
+                        <HistoryView />
+                    }
+                    else if (AppServices.Store.View.Value == "config")
+                    {
+                        <ConfigView />
+                    }
+                    else if (AppServices.Store.View.Value == "diagnostics")
+                    {
+                        <DiagnosticsView />
+                    }
+                    else
+                    {
+                        <ConnectionsView />
+                    }
+                </div>
             </div>
         </div>
     </div>
 
-    @if (AccountMenuOpen)
+    @if (AccountMenuDesired)
     {
         <div class="menu-backdrop" @onclick="CloseAccountMenu"></div>
     }
 
-    @if (RegenOpen)
+    @if (RegenMounted)
     {
-        <div class="modal-scrim" id="regenModal">
+        <div class="modal-scrim @(RegenLeaving ? "leaving" : "")" id="regenModal">
             <div class="modal-backdrop" @onclick="CloseRegen"></div>
             <div class="modal">
                 <div class="modal-head">
@@ -142,9 +151,9 @@
         </div>
     }
 
-    @if (LightboxOpen)
+    @if (LightboxMounted)
     {
-        <div class="lightbox" id="lightbox">
+        <div class="lightbox @(LightboxLeaving ? "leaving" : "")" id="lightbox">
             <div class="lb-backdrop" @onclick="CloseLightbox"></div>
             <div class="lb-panel">
                 <div class="lb-head">
@@ -172,7 +181,7 @@
                             <div class="snap-info">
                                 <div class="si"><text class="k">截图</text><text class="v">@(LbHasShot ? "有" : "无")</text></div>
                                 <div class="si"><text class="k">HTML</text><text class="v">@(LbHasHtml ? "有" : "无")</text></div>
-                                <div class="si"><text class="k">目录</text><text class="v" style="font-size:11px">@LightboxName</text></div>
+                                <div class="si"><text class="k">目录</text><text class="v" style="font-size:11px">@ActiveLightboxName</text></div>
                             </div>
                         </div>
                     </div>
@@ -182,9 +191,9 @@
     }
 
     <div class="toast-stack">
-        @foreach (var toast in AppServices.Store.Toasts.Items.Value)
+        @foreach (var toast in _toastViews.Value)
         {
-            <div @key="toast.Id" class="toast @toast.Variant">
+            <div @key="toast.Id" class="toast @toast.Variant @(toast.Leaving ? "leaving" : "")">
                 <span class="t-ico"><Icon Name="@ToastIcon(toast.Variant)" /></span>
                 <text>@toast.Text</text>
             </div>

@@ -12,7 +12,7 @@
             <text class="view-sub">会话状态、故障快照与重生成校验</text>
         </div>
         <div class="row-8">
-            <div class="btn btn-sm" @onclick="RefreshSessions"><Icon Name="refresh" /><text>刷新会话</text></div>
+            <div class="btn btn-sm" @onclick="RefreshSessions"><Icon Name="refresh" Cls="@RefreshSpinClass" /><text>刷新会话</text></div>
         </div>
     </div>
 
@@ -90,7 +90,7 @@
                         </div>
                         @if (HasShotImage(d.Name))
                         {
-                            <img class="od-media-cover" src="@ShotUri(d.Name)" alt="" style="position:absolute;left:0;top:0;width:100%;height:100%" />
+                            <img class="od-media-cover diag-shot-img" src="@ShotUri(d.Name)" alt="" />
                         }
                     </div>
                     <div class="diag-body">
@@ -231,6 +231,10 @@
 
     // 缩略图要截图字节：挂载时以及快照列表变化时，为最近的带截图条目预取（最多 12 条）。
     IDisposable? _shots;
+    readonly SpinTracker _refreshSpin = new();
+    readonly State<int> _refreshTick = new(0);
+
+    string RefreshSpinClass { get { _ = _refreshTick.Value; return _refreshSpin.Spinning ? "spin-icon" : ""; } }
 
     protected override void OnMount()
     {
@@ -244,13 +248,29 @@
         });
     }
 
-    protected override void OnUnmount() => _shots?.Dispose();
+    protected override void OnUnmount()
+    {
+        _shots?.Dispose();
+        _refreshSpin.Dispose();
+    }
 
     // ---- 动作 ----
     void RefreshSessions()
     {
-        _ = AppServices.Store.RefreshSessionsAsync();
-        _ = AppServices.Store.RefreshAllAsync();
+        _refreshSpin.Start(() => _refreshTick.Value++);
+        _ = RefreshSessionsCoreAsync();
+    }
+
+    async Task RefreshSessionsCoreAsync()
+    {
+        try
+        {
+            await Task.WhenAll(AppServices.Store.RefreshSessionsAsync(), AppServices.Store.RefreshAllAsync());
+        }
+        finally
+        {
+            _refreshSpin.Stop(Root, () => _refreshTick.Value++);
+        }
     }
 
     void ViewConnections() => AppServices.Store.View.Value = "connections";

@@ -8,9 +8,6 @@
 .searchbox .od-icon{--od-icon-size:16px;color:var(--ink-3)}
 /* 标题高亮 + 消息在同一行内混排 */
 .log-msg{display:flex;flex-wrap:wrap;align-items:baseline;gap:6px}
-/* 断线状态：绿点变红 */
-.sse.off{background:var(--red-soft);color:var(--red-ink)}
-.sse.off .dot{background:var(--red-fill);box-shadow:none;animation:none}
 </style>
 
 <div class="view" id="view-logs">
@@ -45,17 +42,18 @@
         <div class="btn btn-sm" @onclick="ToggleModuleRow"><Icon Name="filter" /><text>模块</text></div>
     </div>
 
-    @if (_moduleOpen.Value && ModuleOptions.Count > 0)
-    {
-        <div class="sev-pills" style="margin:-4px 0 14px;" role="group" aria-label="模块筛选">
-            @foreach (var m in ModuleOptions)
-            {
-                <div @key="m" class="chip @(IsModuleSelected(m) ? "active" : "")" @onclick="() => ToggleModule(m)">
-                    <text>@m</text>
-                </div>
-            }
+    <div class="module-fold @(_moduleOpen.Value && ModuleOptions.Count > 0 ? "open" : "")">
+        <div class="module-fold-in">
+            <div class="sev-pills" role="group" aria-label="模块筛选">
+                @foreach (var m in ModuleOptions)
+                {
+                    <div @key="m" class="chip @(IsModuleSelected(m) ? "active" : "")" @onclick="() => ToggleModule(m)">
+                        <text>@m</text>
+                    </div>
+                }
+            </div>
         </div>
-    }
+    </div>
 
     <div class="log-shell">
         <div class="log-head">
@@ -98,8 +96,8 @@
                         @if (IsOpen(log.Id))
                         {
                             <div class="log-drawer">
-                                <div class="btn btn-sm btn-ghost copy" style="color:#9CC7FF;padding:2px 6px;vertical-align:middle;margin-left:4px" @onclick="e => CopyLog(e, log)">
-                                    <Icon Name="copy" /><text>复制</text>
+                                <div class="btn btn-sm btn-ghost copy @(_copiedId.Value == log.Id ? "copy-done" : "")" style="padding:2px 8px;vertical-align:middle;margin-left:4px" @onclick="e => CopyLog(e, log)">
+                                    <Icon Name="@(_copiedId.Value == log.Id ? "check" : "copy")" /><text>@(_copiedId.Value == log.Id ? "已复制" : "复制")</text>
                                 </div>
                                 <text>@(string.IsNullOrEmpty(log.Raw) ? log.Message : log.Raw)</text>
                             </div>
@@ -108,9 +106,9 @@
                 }
             }
         </div>
-        @if (!_atBottom.Value)
+        @if (JumpMounted)
         {
-            <div class="jump-new" @onclick="JumpNew">
+            <div class="jump-new @(JumpLeaving ? "leaving" : "")" @onclick="JumpNew">
                 <Icon Name="up" Style="--od-icon-size:14px" /><text>回到最新</text>
             </div>
         }
@@ -126,8 +124,15 @@
     readonly State<List<string>> _modules = new(new List<string>());
     readonly State<bool> _atBottom = new(true);
     readonly State<List<long>> _openRows = new(new List<long>());
+    readonly State<long> _copiedId = new(0);
+    readonly ExitGate _jumpGate = new();
+    readonly State<int> _jumpTick = new(0);
     readonly Ref<Element> _scrollRef = new();
     IDisposable? _logWatch;
+    IDisposable? _copyTimer;
+
+    bool JumpMounted { get { _ = _jumpTick.Value; return _jumpGate.Mounted; } }
+    bool JumpLeaving { get { _ = _jumpTick.Value; return _jumpGate.Leaving; } }
 
     List<LogEntryDto> Logs => AppServices.Store.Logs.Value;
     StatusDto? S => AppServices.Store.Status.Value;
@@ -143,7 +148,12 @@
         });
     }
 
-    protected override void OnUnmount() => _logWatch?.Dispose();
+    protected override void OnUnmount()
+    {
+        _logWatch?.Dispose();
+        _copyTimer?.Dispose();
+        _jumpGate.Dispose();
+    }
 
     // ---- 筛选 ----
     List<LogEntryDto> Filtered
@@ -307,12 +317,17 @@
         double max = c.MaxOffset.Y;
         double y = c.OffsetY;
         bool atBottom = max <= 0 || (max - y) <= 24;
-        if (_atBottom.Value != atBottom) _atBottom.Value = atBottom;
+        if (_atBottom.Value != atBottom)
+        {
+            _atBottom.Value = atBottom;
+            _jumpGate.Sync(!atBottom, Root, 145, () => _jumpTick.Value++);
+        }
     }
 
     void JumpNew()
     {
         _atBottom.Value = true;
+        _jumpGate.Close(Root, 145, () => _jumpTick.Value++);
         ScrollToLatest();
     }
 
@@ -343,6 +358,16 @@
         try
         {
             bool ok = await clip.SetTextAsync(text);
+            if (ok)
+            {
+                _copiedId.Value = log.Id;
+                _copyTimer?.Dispose();
+                _copyTimer = Root?.Clock?.Schedule(TimeSpan.FromMilliseconds(1400), () =>
+                {
+                    _copyTimer = null;
+                    if (_copiedId.Value == log.Id) _copiedId.Value = 0;
+                });
+            }
             AppServices.Store.Toasts.Show(ok ? "已复制日志片段" : "复制失败", ok ? "ok" : "warn");
         }
         catch

@@ -411,6 +411,45 @@ public sealed class DashboardStore : IDisposable
         try { Sessions.Value = await _api.GetSessionsAsync().ConfigureAwait(false); } catch { }
     }
 
+    /// <summary>是否可管理账号（后端 .env 可达）。外部后端或演示模式也可能为 true，但写入后需其自行重启。</summary>
+    public bool CanManageAccounts => AccountEnv.EnvPath() is not null;
+
+    public async Task<bool> SaveAccountAsync(AccountInput input)
+    {
+        var (ok, message, _) = AccountEnv.Save(input);
+        if (!ok) { Toasts.Show(message, "warn"); return false; }
+        Toasts.Show(message, "ok");
+        await ApplyAccountChangeAsync().ConfigureAwait(false);
+        return true;
+    }
+
+    public async Task<bool> DeleteAccountAsync(int index)
+    {
+        var (ok, message) = AccountEnv.Delete(index);
+        if (!ok) { Toasts.Show(message, "warn"); return false; }
+        Toasts.Show(message, "ok");
+        await ApplyAccountChangeAsync().ConfigureAwait(false);
+        return true;
+    }
+
+    async Task ApplyAccountChangeAsync()
+    {
+        if (IsRunning)
+        {
+            Toasts.Show("运行进行中：账号已写入 .env，停止运行并重启后端后生效", "warn");
+            return;
+        }
+        if (await _backend.ReloadAsync().ConfigureAwait(false))
+        {
+            await RefreshAllAsync().ConfigureAwait(false);
+            Toasts.Show("后端已重启，账号列表已刷新", "ok");
+        }
+        else
+        {
+            Toasts.Show("账号已写入 .env；请重启 Control API 后生效", "warn");
+        }
+    }
+
     public async Task<bool> SaveConfigAsync(JsonObject patch)
     {
         try

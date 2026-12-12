@@ -33,6 +33,13 @@ public static class AppConfig
         return null;
     }
 
+    /// <summary>后端 .env 路径（账号凭据所在）；未找到后端目录返回 null。</summary>
+    public static string? ResolveEnvFile()
+    {
+        var dir = ResolveBackendDir();
+        return dir is null ? null : Path.Combine(dir, ".env");
+    }
+
     public static string? ResolveNodeExe()
     {
         var env = Environment.GetEnvironmentVariable("REWARDS_NODE");

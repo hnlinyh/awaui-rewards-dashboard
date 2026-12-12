@@ -1,4 +1,4 @@
-@* 账号：账号槽位列表、搜索、展开明细（会员进度 / 连续任务）。 *@
+@* 账号：账号槽位列表、搜索、展开明细（会员进度 / 连续任务）、添加/编辑/删除（写入后端 .env）。 *@
 <div class="view-head">
     <div class="brand-col">
         <text class="view-title">账号</text>
@@ -6,6 +6,7 @@
     </div>
     <div class="row">
         <input class="input" style="width:240px;" placeholder="搜索邮箱…" @bind="_search" />
+        <div class="btn btn-primary" @onclick="OpenAdd"><text>添加账号</text></div>
         <div class="btn btn-ghost" @onclick="() => _ = AppServices.Store.RefreshAllAsync()"><text>刷新</text></div>
     </div>
 </div>
@@ -71,15 +72,87 @@ else
                             }
                         </div>
                     }
+                    <div class="row" style="gap:8px;margin-top:16px;">
+                        <div class="btn btn-sm" @onclick="() => OpenEdit(acc.Index)"><text>编辑</text></div>
+                        <div class="btn btn-sm btn-danger" @onclick="() => AskDelete(acc.Index, acc.Email)"><text>删除</text></div>
+                    </div>
                 </div>
             }
         </div>
     }
 }
 
+@if (_editorOpen.Value)
+{
+    <div class="scrim">
+        <div class="dialog" style="width:540px;">
+            <text class="section-title">@(_editIndex.Value == 0 ? "添加账号" : "编辑账号")</text>
+            <div class="form-grid">
+                <div class="field-col span2">
+                    <text class="form-label">邮箱 *</text>
+                    <input class="input" type="email" placeholder="user@example.com" value="@_email.Value" @oninput="e => Set(_email, e.Value)" />
+                </div>
+                <div class="field-col">
+                    <text class="form-label">密码（可留空）</text>
+                    <input class="input" type="password" placeholder="账户密码" value="@_password.Value" @oninput="e => Set(_password, e.Value)" />
+                </div>
+                <div class="field-col">
+                    <text class="form-label">身份验证器密钥 TOTP（可留空）</text>
+                    <input class="input" placeholder="32 位密钥" value="@_totp.Value" @oninput="e => Set(_totp, e.Value)" />
+                </div>
+                <div class="field-col">
+                    <text class="form-label">恢复邮箱（可留空）</text>
+                    <input class="input" type="email" placeholder="recovery@example.com" value="@_recovery.Value" @oninput="e => Set(_recovery, e.Value)" />
+                </div>
+                <div class="field-col">
+                    <text class="form-label">区域 GEO_LOCALE</text>
+                    <input class="input" placeholder="CN" value="@_geo.Value" @oninput="e => Set(_geo, e.Value)" />
+                </div>
+                <div class="field-col">
+                    <text class="form-label">语言 LANG_CODE</text>
+                    <input class="input" placeholder="zh-CN" value="@_lang.Value" @oninput="e => Set(_lang, e.Value)" />
+                </div>
+            </div>
+            <text class="sub">凭据写入后端 .env（ACCOUNT_N_*，权限 600）。保存后自动重启后端生效；运行进行中则需手动重启。</text>
+            <div class="row" style="justify-content:flex-end;gap:8px;">
+                <div class="btn" @onclick="CloseEditor"><text>取消</text></div>
+                <div class="btn btn-primary" @onclick="SaveAccount"><text>保存</text></div>
+            </div>
+        </div>
+    </div>
+}
+
+@if (_deleteIndex.Value > 0)
+{
+    <div class="scrim">
+        <div class="dialog">
+            <text class="section-title">删除账号</text>
+            <text class="sub">将从 .env 移除 @(_deleteEmail.Value) 的配置（ACCOUNT_@(_deleteIndex.Value)_*）。此操作不可撤销，确认继续？</text>
+            <div class="row" style="justify-content:flex-end;gap:8px;">
+                <div class="btn" @onclick="CancelDelete"><text>取消</text></div>
+                <div class="btn btn-danger" @onclick="ConfirmDelete"><text>删除</text></div>
+            </div>
+        </div>
+    </div>
+}
+
 @code {
     readonly State<string> _search = new("");
     readonly State<List<int>> _open = new(new List<int>());
+
+    // 编辑器（新增 / 编辑）
+    readonly State<bool> _editorOpen = new(false);
+    readonly State<int> _editIndex = new(0);
+    readonly State<string> _email = new("");
+    readonly State<string> _password = new("");
+    readonly State<string> _totp = new("");
+    readonly State<string> _recovery = new("");
+    readonly State<string> _geo = new("CN");
+    readonly State<string> _lang = new("zh-CN");
+
+    // 删除确认
+    readonly State<int> _deleteIndex = new(0);
+    readonly State<string> _deleteEmail = new("");
 
     List<AccountSlotDto> Accs => AppServices.Store.Accounts.Value;
 
@@ -105,5 +178,80 @@ else
         var next = new List<int>(_open.Value);
         if (next.Contains(i)) next.Remove(i); else next.Add(i);
         _open.Value = next;
+    }
+
+    static void Set(State<string> state, string value) => state.Value = value;
+
+    void OpenAdd()
+    {
+        _editIndex.Value = 0;
+        _email.Value = "";
+        _password.Value = "";
+        _totp.Value = "";
+        _recovery.Value = "";
+        _geo.Value = "CN";
+        _lang.Value = "zh-CN";
+        _editorOpen.Value = true;
+    }
+
+    void OpenEdit(int index)
+    {
+        if (!AccountEnv.TryLoad(index, out var acc))
+        {
+            AppServices.Store.Toasts.Show("未能读取该账号的 .env 配置（外部后端或演示数据不可编辑）", "warn");
+            return;
+        }
+        _editIndex.Value = index;
+        _email.Value = acc.Email;
+        _password.Value = acc.Password;
+        _totp.Value = acc.TotpSecret;
+        _recovery.Value = acc.RecoveryEmail;
+        _geo.Value = acc.GeoLocale;
+        _lang.Value = acc.LangCode;
+        _editorOpen.Value = true;
+    }
+
+    void CloseEditor() => _editorOpen.Value = false;
+
+    void SaveAccount() => _ = SaveAccountAsync();
+
+    async Task SaveAccountAsync()
+    {
+        var input = new AccountInput
+        {
+            Index = _editIndex.Value,
+            Email = (_email.Value ?? "").Trim(),
+            Password = _password.Value ?? "",
+            TotpSecret = (_totp.Value ?? "").Trim(),
+            RecoveryEmail = (_recovery.Value ?? "").Trim(),
+            GeoLocale = (_geo.Value ?? "").Trim(),
+            LangCode = (_lang.Value ?? "").Trim(),
+        };
+        if (input.Email.Length == 0)
+        {
+            AppServices.Store.Toasts.Show("请填写邮箱", "warn");
+            return;
+        }
+        if (!input.Email.Contains('@'))
+        {
+            AppServices.Store.Toasts.Show("邮箱格式不正确", "warn");
+            return;
+        }
+        if (await AppServices.Store.SaveAccountAsync(input)) _editorOpen.Value = false;
+    }
+
+    void AskDelete(int index, string email)
+    {
+        _deleteIndex.Value = index;
+        _deleteEmail.Value = email;
+    }
+
+    void CancelDelete() => _deleteIndex.Value = 0;
+
+    void ConfirmDelete()
+    {
+        int index = _deleteIndex.Value;
+        _deleteIndex.Value = 0;
+        _ = AppServices.Store.DeleteAccountAsync(index);
     }
 }

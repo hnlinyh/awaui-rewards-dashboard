@@ -142,6 +142,26 @@ public sealed class BackendHost : IDisposable
         SetState("stopped");
     }
 
+    /// <summary>
+    /// 重启由本应用托管的 Node 后端，使 .env（账号凭据）变更生效。
+    /// 外部实例无法安全接管，返回 false（调用方提示用户手动重启）。
+    /// </summary>
+    public async Task<bool> ReloadAsync(CancellationToken ct = default)
+    {
+        if (_proc is { HasExited: false })
+        {
+            try { await _api.ShutdownAsync(ct).ConfigureAwait(false); } catch { }
+            try { if (!_proc.WaitForExit(4000)) _proc.Kill(entireProcessTree: true); } catch { }
+            try { _proc.Dispose(); } catch { }
+            _proc = null;
+            SetState("stopped");
+            try { await Task.Delay(400, ct).ConfigureAwait(false); } catch { }
+            return await EnsureStartedAsync(ct).ConfigureAwait(false);
+        }
+        if (State == "external") return false;
+        return await EnsureStartedAsync(ct).ConfigureAwait(false);
+    }
+
     public void Dispose()
     {
         try { if (_proc is { HasExited: false }) _proc.Kill(entireProcessTree: true); } catch { }

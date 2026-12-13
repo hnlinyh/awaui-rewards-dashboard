@@ -51,10 +51,11 @@
                 </div>
             </div>
             <div class="ring-legend">
-                <div class="rl-item"><span class="rl-dot" style="background:#007AFF"></span><text>移动搜索</text><text class="val num">@OverviewHelp.PctText(BlueRatio)</text></div>
-                <div class="rl-item"><span class="rl-dot" style="background:#34C759"></span><text>每日任务</text><text class="val num">@OverviewHelp.PctText(GreenRatio)</text></div>
-                <div class="rl-item"><span class="rl-dot" style="background:#AF52DE"></span><text>打卡奖励</text><text class="val num">@OverviewHelp.PctText(PurpleRatio)</text></div>
+                <div class="rl-item"><span class="rl-dot" style="background:#007AFF"></span><text>搜索奖励</text><text class="val num">@BlueText</text></div>
+                <div class="rl-item"><span class="rl-dot" style="background:#34C759"></span><text>每日任务</text><text class="val num">@GreenText</text></div>
+                <div class="rl-item"><span class="rl-dot" style="background:#AF52DE"></span><text>打卡奖励</text><text class="val num">@PurpleText</text></div>
             </div>
+            <text class="sub" style="font-size:11px">只算本次运行：搜索 = 已得 / 开始时剩余；任务与打卡 = 做完 / 应做</text>
         </div>
 
         <!-- 连签天数 -->
@@ -144,43 +145,136 @@
             <div class="widget">
                 <div class="widget-head">
                     <span class="wi" style="background:var(--purple-soft);color:var(--purple-ink)"><Icon Name="zap" /></span>
-                    <div><div class="section-title" style="font-size:14px"><text>今日待办</text></div><div class="sub"><text>每日任务 + 打卡</text></div></div>
+                    <div><div class="section-title" style="font-size:14px"><text>今日待办</text></div><div class="sub"><text>每日任务 + 打卡 + 搜索</text></div></div>
                 </div>
-                <div class="kv"><span class="k"><text>每日任务集</text></span><span class="v"><span class="@DailySetClass"><text>@DailySetText</text></span></span></div>
-                <div class="kv"><span class="k"><text>打卡奖励</text></span><span class="v"><span class="@CheckinClass"><text>@CheckinText</text></span></span></div>
-                <div class="kv"><span class="k">额外活动</span><span class="v"><span class="@ExtraClass"><text>@ExtraText</text></span></span></div>
+                @* 接口只上报做过的任务，没做的只有日志在开始做时说过的「还剩几项」：
+                   所以没做的只计数（N 项待做），不出单独的行；一类任务一行记录都没有时显示「未开始」或「无」。 *@
+                @if (TodoRows.Count == 0)
+                {
+                    <text class="sub">暂无运行数据（开始运行后显示）</text>
+                }
+                else
+                {
+                    <div class="todo-list">
+                        @foreach (var todo in TodoRows)
+                        {
+                            <div @key="todo.Name" class="todo-row">
+                                <span class="k"><text>@todo.Name</text></span>
+                                <span class="@todo.BadgeClass"><text>@todo.Text</text></span>
+                            </div>
+                        }
+                    </div>
+                }
             </div>
         </div>
 
-        <!-- 今日任务分解 -->
+        <!-- 任务明细：本次运行的逐项结果。原稿这里是「今日任务分解」的三行汇总，按用户要求换成逐项列表。 -->
         <div class="card s12">
-            <div class="row-between" style="margin-bottom:6px">
-                <div class="section-title"><Icon Name="check" /><text>今日任务分解</text></div>
-                <text class="sub">@BreakdownTotalText</text>
+            <div class="row-between" style="margin-bottom:10px">
+                <div class="section-title"><Icon Name="check" /><text>任务明细</text></div>
+                <text class="sub">@DetailSummaryText</text>
             </div>
-            <div class="acc-track" style="gap:0">
-                <div class="track-row" style="background:transparent;border:none;border-bottom:1px solid var(--line);border-radius:0">
-                    <span class="badge b-blue" style="width:38px;height:38px;justify-content:center;border-radius:12px;padding:0"><Icon Name="search" Style="--od-icon-size:18px" /></span>
-                    <div class="track-id"><text style="font-size:13.5px;font-weight:700;">Bing 搜索奖励</text><text style="font-size:11.5px;color:var(--ink-3)">桌面 + 移动搜索</text></div>
-                    <div class="mini-metric"><text class="mk">完成</text><text class="mv">@SearchDoneText</text></div>
-                    <div class="mini-metric"><text class="mk">来源</text><text class="mv">@SearchSourceText</text></div>
-                    <div class="gain"><text>@GainText(SearchPoints)</text></div>
+            @if (RunAccounts.Count == 0)
+            {
+                <text class="sub">暂无运行数据（开始运行后显示逐项结果）</text>
+            }
+            else
+            {
+                <div class="task-grid">
+                    <div class="task-col s6">
+                        <text class="task-h">@("活动结果 · 最新在前" + (TaskRows.Count > TaskRowLimit ? " · 显示最近 " + TaskRowLimit + " / " + TaskRows.Count + " 条" : " · " + TaskRows.Count + " 条"))</text>
+                        @if (TaskRows.Count == 0)
+                        {
+                            <text class="sub">还没有活动结果</text>
+                        }
+                        else
+                        {
+                            <div class="task-list">
+                                @foreach (var row in VisibleTaskRows)
+                                {
+                                    <div @key="row.Key" class="task-row">
+                                        <span class="@row.BadgeClass task-badge"><text>@row.Outcome</text></span>
+                                        <div class="track-id">
+                                            <text class="task-name">@TaskTitle(row)</text>
+                                            @if (row.Detail.Length > 0)
+                                            {
+                                                <text class="task-sub">@row.Detail</text>
+                                            }
+                                        </div>
+                                        <text class="task-pts">@row.PointsText</text>
+                                        <text class="task-time">@row.TimeText</text>
+                                    </div>
+                                }
+                            </div>
+                        }
+                    </div>
+
+                    <div class="task-col s3">
+                        <text class="task-h">打卡任务</text>
+                        @if (PunchRows.Count == 0)
+                        {
+                            <text class="sub">@PunchEmptyText</text>
+                        }
+                        else
+                        {
+                            <div class="task-list">
+                                @foreach (var card in PunchRows)
+                                {
+                                    <div @key="card.Key" class="task-row task-row-stack">
+                                        <div class="task-line">
+                                            <text class="task-name">@CardTitle(card)</text>
+                                            <span class="@card.BadgeClass"><text>@card.Outcome</text></span>
+                                        </div>
+                                        <div class="progress"><span class="pg-purple" style="width:@(card.Pct)%"></span></div>
+                                        <div class="task-line">
+                                            <text class="task-sub">@card.StepsText</text>
+                                            <text class="task-pts">@card.PointsText</text>
+                                        </div>
+                                    </div>
+                                }
+                            </div>
+                        }
+                    </div>
+
+                    <div class="task-col s3">
+                        <text class="task-h">搜索</text>
+                        <div class="task-list">
+                            @foreach (var pool in SearchRows)
+                            {
+                                <div @key="pool.Name" class="task-row task-row-stack">
+                                    <div class="task-line">
+                                        <text class="task-name">@pool.Name</text>
+                                        <span class="@pool.BadgeClass"><text>@pool.Text</text></span>
+                                    </div>
+                                    <div class="progress"><span class="@(pool.Name == "移动搜索" ? "pg-blue" : "pg-green")" style="width:@(pool.Pct)%"></span></div>
+                                    <text class="task-sub">@pool.Sub</text>
+                                </div>
+                            }
+                        </div>
+
+                        <text class="task-h" style="margin-top:10px">连签</text>
+                        @if (StreakRows.Count == 0)
+                        {
+                            <text class="sub">暂未获取连续任务信息</text>
+                        }
+                        else
+                        {
+                            <div class="task-list">
+                                @foreach (var streak in StreakRows)
+                                {
+                                    <div @key="streak.Key" class="task-row task-row-line">
+                                        <div class="track-id">
+                                            <text class="task-name">@StreakTitle(streak)</text>
+                                            <text class="task-sub">@streak.Detail</text>
+                                        </div>
+                                        <span class="@streak.BadgeClass"><text>@streak.Today</text></span>
+                                    </div>
+                                }
+                            </div>
+                        }
+                    </div>
                 </div>
-                <div class="track-row" style="background:transparent;border:none;border-bottom:1px solid var(--line);border-radius:0">
-                    <span class="badge b-green" style="width:38px;height:38px;justify-content:center;border-radius:12px;padding:0"><Icon Name="zap" Style="--od-icon-size:18px" /></span>
-                    <div class="track-id"><text style="font-size:13.5px;font-weight:700;">每日任务集</text><text style="font-size:11.5px;color:var(--ink-3)">拼图 / 测验 / 投票等</text></div>
-                    <div class="mini-metric"><text class="mk">完成</text><text class="mv">@DailySetText</text></div>
-                    <div class="mini-metric"><text class="mk">来源</text><text class="mv">全账号</text></div>
-                    <div class="gain"><text>@GainText(TaskPoints)</text></div>
-                </div>
-                <div class="track-row" style="background:transparent;border:none;border-radius:0">
-                    <span class="badge b-purple" style="width:38px;height:38px;justify-content:center;border-radius:12px;padding:0"><Icon Name="flame" Style="--od-icon-size:18px" /></span>
-                    <div class="track-id"><text style="font-size:13.5px;font-weight:700;">连签 / 打卡奖励</text><text style="font-size:11.5px;color:var(--ink-3)">打卡连签奖励</text></div>
-                    <div class="mini-metric"><text class="mk">状态</text><text class="mv">@CheckinStateText</text></div>
-                    <div class="mini-metric"><text class="mk">来源</text><text class="mv">@BestStreakRegion</text></div>
-                    <div class="gain"><text>@GainText(CheckinPoints)</text></div>
-                </div>
-            </div>
+            }
         </div>
 
     </div>
@@ -251,63 +345,28 @@
     int AccountCount => Accs.Count > 0 ? Accs.Count : PointAccs.Count;
 
     // ---- 圆环 ----
-    static double Clamp01(double v) => v < 0 ? 0 : (v > 1 ? 1 : v);
+    // 三环量的是同一件事——这一次运行做了多少——口径都在 ActivityRules：
+    // 搜索 = 本次已得 / 开始时还差；每日任务 = 已完成 / 全部应做；打卡奖励 = 本次做完的卡 / 本次接手的卡。
+    // 中心是这三者的平均，拿不到的那一环不参与。
+    // 接口只在活动出了结果之后才上报它：没做的任务没有记录，只有日志在开始做时说过「还剩几项」，
+    // 所以「全部应做」= 已有结果的项 + 还没做的（按类别：计划项数 − 这一类已有的结果）。后端不做的（不计积分的卡等）不算在应做里。
 
-    StreakDto? BestStreak => Accs
-        .SelectMany(a => a.Streaks ?? new List<StreakDto>())
-        .OrderByDescending(x => x.CompletedDays)
-        .FirstOrDefault();
+    List<RunAccountDto> RunAccounts => Run?.Accounts ?? new List<RunAccountDto>();
+    RunSnapshot RunLive => AppServices.Store.RunInfo.Value;
+    List<SearchLiveEntry> Live => RunLive.Search;
+    List<PlanEntry> Plan => RunLive.Plan;
+    bool RunActive => OverviewHelp.Active(RunAccounts);
 
-    double? BlueRatio
-    {
-        get
-        {
-            var accs = Run?.Accounts;
-            if (accs is null || accs.Count == 0) return null;
-            double earned = 0, total = 0;
-            bool any = false, missing = false;
-            foreach (var a in accs)
-            {
-                var (e, t) = OverviewHelp.SearchProgress(a.SearchSummary, a.Earnable);
-                if (e is { } ev && t is { } tv) { earned += ev; total += tv; any = true; }
-                else missing = true;
-            }
-            if (missing || !any || total <= 0) return null;
-            return Clamp01(earned / total);
-        }
-    }
+    RingValue BlueRing => ActivityRules.SearchRing(RunAccounts, Live);
+    RingValue GreenRing => ActivityRules.TaskRing(RunAccounts, TaskGroup.Task, Plan);
+    RingValue PurpleRing => ActivityRules.PunchRing(RunAccounts, Plan, RunLive.Attempted);
 
-    (double completed, double total)? TaskCounts
-    {
-        get
-        {
-            var acts = Run?.Completion?.Activities;
-            if (acts is not null)
-            {
-                int c = acts.Completed, inc = acts.Incomplete;
-                if (c + inc > 0) return (c, c + inc);
-                return null;
-            }
-            var accs = Run?.Accounts;
-            if (accs is null) return null;
-            double cc = 0, tt = 0;
-            bool any = false;
-            foreach (var a in accs)
-            {
-                var cnt = a.Completion?.Counts;
-                if (cnt is null) continue;
-                cc += cnt.Completed;
-                tt += cnt.Completed + cnt.Incomplete;
-                any = true;
-            }
-            return any && tt > 0 ? (cc, tt) : null;
-        }
-    }
-
-    double? GreenRatio => TaskCounts is { } k && k.total > 0 ? Clamp01(k.completed / k.total) : null;
-
-    double? PurpleRatio =>
-        BestStreak is { TotalDays: > 0 } st ? Clamp01((double)st.CompletedDays / st.TotalDays) : null;
+    double? BlueRatio => BlueRing.Ratio;
+    double? GreenRatio => GreenRing.Ratio;
+    double? PurpleRatio => PurpleRing.Ratio;
+    string BlueText => BlueRing.Text;
+    string GreenText => GreenRing.Text;
+    string PurpleText => PurpleRing.Text;
 
     string CenterText
     {
@@ -325,6 +384,11 @@
     global::AwAUI.Svg.SvgDocument RingsDoc => OverviewHelp.BuildRingsDoc(Dark, BlueRatio, GreenRatio, PurpleRatio);
 
     // ---- 连签 ----
+    StreakDto? BestStreak => Accs
+        .SelectMany(a => a.Streaks ?? new List<StreakDto>())
+        .OrderByDescending(x => x.CompletedDays)
+        .FirstOrDefault();
+
     string StreakSubText
     {
         get
@@ -337,31 +401,13 @@
     }
 
     // ---- 账号行进 ----
-    List<OverviewAccountRow> Rows => OverviewHelp.BuildRows(Accs, PointAccs, Run);
+    List<OverviewAccountRow> Rows => OverviewHelp.BuildRows(Accs, PointAccs, Run, Live);
 
     // ---- 侧边：今日搜索 ----
-    (double earned, double total)? PlatformProgress(bool desktop)
-    {
-        var accs = Run?.Accounts;
-        if (accs is null || accs.Count == 0) return null;
-        double earned = 0, total = 0;
-        bool any = false;
-        foreach (var a in accs)
-        {
-            var ss = a.SearchSummary;
-            var e = a.Earnable;
-            if (ss is null || e is null) continue;
-            double? got = desktop ? ss.Desktop : ss.Mobile;
-            double? rem = desktop ? e.Browser : e.Mobile;
-            if (got is { } gv && rem is { } rv) { earned += gv; total += gv + rv; any = true; }
-        }
-        return any && total > 0 ? (earned, total) : null;
-    }
-
-    string DeskText => PlatformProgress(true) is { } d ? Fmt.Num(d.earned) + " / " + Fmt.Num(d.total) + " 次" : "未确认";
-    int DeskPct => PlatformProgress(true) is { total: > 0 } d ? (int)Math.Round(d.earned / d.total * 100) : 0;
-    string MobileText => PlatformProgress(false) is { } m ? Fmt.Num(m.earned) + " / " + Fmt.Num(m.total) + " 次" : "未确认";
-    int MobilePct => PlatformProgress(false) is { total: > 0 } m ? (int)Math.Round(m.earned / m.total * 100) : 0;
+    string DeskText => OverviewHelp.SearchTodo(RunAccounts, Live, false).Text;
+    int DeskPct => (int)Math.Round((OverviewHelp.SearchPoolRatio(RunAccounts, Live, false) ?? 0) * 100);
+    string MobileText => OverviewHelp.SearchTodo(RunAccounts, Live, true).Text;
+    int MobilePct => (int)Math.Round((OverviewHelp.SearchPoolRatio(RunAccounts, Live, true) ?? 0) * 100);
 
     (string region, bool show) ChipSkip
     {
@@ -384,117 +430,56 @@
     string ChipSkipText => ChipSkip.region + "移动搜索不可用·已跳过";
 
     // ---- 侧边：今日待办 ----
-    string DailySetText => TaskCounts is { } k ? ((int)k.completed) + " / " + ((int)k.total) : "未确认";
-    string DailySetClass => TaskCounts is { } k
-        ? (k.completed >= k.total ? "badge b-green" : "badge b-orange")
-        : "badge b-skip";
+    List<OverviewHelp.TodoRow> TodoRows => OverviewHelp.BuildTodo(RunAccounts, Live, Plan, RunLive.Attempted);
 
-    string CheckinText => BestStreak is { } st ? (st.CompletedToday ? "已领取" : "待领取") : "未确认";
-    string CheckinClass => BestStreak is { } st
-        ? (st.CompletedToday ? "badge b-green" : "badge b-orange")
-        : "badge b-skip";
+    // ---- 任务明细 ----
+    // 最新在前，只列最近几条：这张卡在页面最底下，不用往下翻就能看到刚出的结果。
+    // 条数上限按默认窗口（1400×900）定：卡片太高的话滚到底时标题会被吸顶的头部盖住。
+    const int TaskRowLimit = 9;
 
-    // 额外活动 = 尚未完成的促销类任务（更多促销 / App 促销）；没有则为「无」。
-    int PendingPromotions
+    List<OverviewHelp.TaskRow> TaskRows => OverviewHelp.BuildTaskRows(RunAccounts, Live, RunLive.Attempted);
+    List<OverviewHelp.TaskRow> VisibleTaskRows => TaskRows.Count > TaskRowLimit ? TaskRows.GetRange(0, TaskRowLimit) : TaskRows;
+    List<OverviewHelp.PunchRow> PunchRows => OverviewHelp.BuildPunchRows(RunAccounts, Plan, RunLive.Attempted, RunActive);
+    List<OverviewHelp.StreakRow> StreakRows => OverviewHelp.BuildStreakRows(RunAccounts);
+    List<OverviewHelp.SearchRow> SearchRows =>
+        OverviewHelp.BuildSearchRows(RunAccounts, Live, RunLive.Task, WaitUntil);
+
+    // 读 Elapsed 是为了每秒重算：「下一次约」到点之后要自己消失。
+    DateTimeOffset? WaitUntil
     {
         get
         {
-            var accs = Run?.Accounts;
-            if (accs is null) return 0;
-            return accs.SelectMany(a => a.Activities ?? new List<ActivityResultDto>())
-                       .Count(x => (x.Activity ?? "").Contains("promotion", StringComparison.OrdinalIgnoreCase)
-                                   && x.Category == "incomplete");
+            _ = AppServices.Store.Elapsed.Value;
+            return AppServices.Store.WaitUntil.Value;
         }
     }
-    string ExtraText => PendingPromotions > 0 ? PendingPromotions + " 项" : "无";
-    string ExtraClass => PendingPromotions > 0 ? "badge b-orange" : "badge b-skip";
 
-    // ---- 今日任务分解 ----
-    double? SumCategory(string cat)
+    string PunchEmptyText => RunAccounts.TrueForAll(a => a.PunchCards is null) ? "尚未读取打卡卡" : "本次没有打卡卡";
+
+    // 合计用后端的本次已得（live.gained）：它包含打卡卡那种归不到具体活动的积分，活动分值加总会偏小。
+    string DetailSummaryText
     {
-        var accs = Run?.Accounts;
-        if (accs is null) return null;
-        var acts = accs.SelectMany(a => a.Activities ?? new List<ActivityResultDto>())
-                       .Where(x => OverviewHelp.CategoryOf(x.Activity) == cat)
-                       .ToList();
-        if (acts.Count == 0) return null;
-        bool any = false;
-        double sum = 0;
-        foreach (var x in acts)
+        get
         {
-            if (x.PointsGained is { } p) { sum += p; any = true; }
+            if (RunAccounts.Count == 0) return "";
+            double? total = Run?.PointsKnown == true ? Run.Collected : SumLiveGained();
+            return "搜索完成 " + OverviewHelp.SearchDoneCount(RunAccounts, Live) + " / " + RunAccounts.Count
+                 + " 账号 · 本次积分 " + (total is { } t ? Fmt.Signed(t) : "未确认");
+        }
+    }
+
+    double? SumLiveGained()
+    {
+        double sum = 0;
+        bool any = false;
+        foreach (var a in RunAccounts)
+        {
+            if (a.Live?.Gained is { } g) { sum += g; any = true; }
         }
         return any ? sum : null;
     }
 
-    double? SearchPoints => SumCategory("search");
-    double? TaskPoints => SumCategory("task");
-    double? CheckinPoints => SumCategory("checkin");
-
-    string GainText(double? v) => v is { } x ? "+" + Fmt.Num(x) : "未确认 / ?";
-
-    string BreakdownTotalText
-    {
-        get
-        {
-            double sum = 0;
-            bool any = false;
-            foreach (var v in new[] { SearchPoints, TaskPoints, CheckinPoints })
-            {
-                if (v is { } x) { sum += x; any = true; }
-            }
-            return any ? "合计 +" + Fmt.Num(sum) + " 积分" : "合计 未确认";
-        }
-    }
-
-    int SearchDoneAccounts
-    {
-        get
-        {
-            var accs = Run?.Accounts;
-            if (accs is null) return 0;
-            int n = 0;
-            foreach (var a in accs)
-            {
-                if (a.Activities is { } list &&
-                    list.Any(x => OverviewHelp.CategoryOf(x.Activity) == "search" && x.Category == "completed"))
-                    n++;
-            }
-            return n;
-        }
-    }
-
-    string SearchDoneText => SearchDoneAccounts > 0 ? SearchDoneAccounts + " 账号" : "—";
-
-    string SearchSourceText
-    {
-        get
-        {
-            var accs = Run?.Accounts;
-            if (accs is null) return "—";
-            var regions = new List<string>();
-            foreach (var a in accs)
-            {
-                if (a.Activities is { } list &&
-                    list.Any(x => OverviewHelp.CategoryOf(x.Activity) == "search" && x.Category == "completed"))
-                {
-                    string r = OverviewHelp.RegionShort(a.GeoLocale);
-                    if (!regions.Contains(r)) regions.Add(r);
-                }
-            }
-            return regions.Count == 0 ? "—" : string.Join("/", regions);
-        }
-    }
-
-    string CheckinStateText => BestStreak is { } st ? (st.CompletedToday ? "已达成" : "未完成") : "未确认";
-
-    string BestStreakRegion
-    {
-        get
-        {
-            if (BestStreak is not { } st) return "—";
-            var slot = Accs.FirstOrDefault(s => s.Streaks is { } list && list.Contains(st));
-            return slot is null ? "—" : OverviewHelp.RegionLabel(slot.GeoLocale);
-        }
-    }
+    string TaskTitle(OverviewHelp.TaskRow row) => row.Account.Length > 0 ? row.Account + " · " + row.Name : row.Name;
+    string CardTitle(OverviewHelp.PunchRow card) => card.Account.Length > 0 ? card.Account + " · " + card.Title : card.Title;
+    string StreakTitle(OverviewHelp.StreakRow streak) => streak.Account.Length > 0 ? streak.Account + " · " + streak.Name : streak.Name;
 }

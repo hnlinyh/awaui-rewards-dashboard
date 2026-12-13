@@ -80,6 +80,9 @@ public sealed class ActivityResultDto
     public string? Reason { get; set; }
     public string? Message { get; set; }
     public string? Summary { get; set; }
+    /// <summary>任务标题（每日任务卡片名等）；后端没给出时为 null。</summary>
+    public string? Title { get; set; }
+    public string? OfferId { get; set; }
     public double? PointsGained { get; set; }
     public bool? PointsKnown { get; set; }
     public string? Ts { get; set; }
@@ -124,18 +127,40 @@ public sealed class RunAccountDto
     public bool? Success { get; set; }
     public string? Error { get; set; }
     public EarnableDto? Earnable { get; set; }
+    /// <summary>App 任务额度状态：pending | available | unavailable | disabled。</summary>
+    public string? AppQuotaState { get; set; }
     public RunAccountLiveDto? Live { get; set; }
     public AccountCompletionDto? Completion { get; set; }
     public List<ActivityResultDto>? Activities { get; set; }
     public SearchSummaryDto? SearchSummary { get; set; }
     public List<StreakDto>? Streaks { get; set; }
+    /// <summary>打卡卡进度；登录后读到账号数据时就有，运行中持续刷新。</summary>
+    public List<PunchCardDto>? PunchCards { get; set; }
 }
 
 public sealed class RunAccountLiveDto
 {
     public double? Balance { get; set; }
     public double? Gained { get; set; }
+    /// <summary>按活动归因的本次积分（键为活动标识，如 daily-set）。搜索阶段的积分在搜索结束前不归因。</summary>
+    public Dictionary<string, double>? BySource { get; set; }
+    /// <summary>涨了但没法归到具体活动的积分（如打卡卡）。</summary>
+    public double? Unattributed { get; set; }
     public string? LastUpdateTs { get; set; }
+}
+
+/// <summary>一张打卡卡的进度；TotalSteps ≤ 0 表示后端不知道步数。</summary>
+public sealed class PunchCardDto
+{
+    public string? OfferId { get; set; }
+    public string? Title { get; set; }
+    public int CompletedSteps { get; set; }
+    public int TotalSteps { get; set; }
+    public int LockedSteps { get; set; }
+    public double? PointsGained { get; set; }
+    public double? PointsAvailable { get; set; }
+    public bool PointsKnown { get; set; }
+    public bool Complete { get; set; }
 }
 
 public sealed class SearchSummaryDto
@@ -256,6 +281,7 @@ public sealed class StreakDto
 public sealed class LogEntryDto
 {
     public long Id { get; set; }
+    public string? RunId { get; set; }
     public string? Ts { get; set; }
     public string? ReceivedAt { get; set; }
     public string Level { get; set; } = "info";

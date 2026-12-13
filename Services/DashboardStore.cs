@@ -98,6 +98,10 @@ public sealed class DashboardStore : IDisposable
     /// <summary>后端日志宣告的等待截止时间与说明（搜索 / 阅读 / 任务 / 账号之间的间隔）；null 表示当前没有已知等待。</summary>
     public State<DateTimeOffset?> WaitUntil { get; } = new((DateTimeOffset?)null);
     public State<string> WaitLabel { get; } = new("");
+    /// <summary>本轮运行的实时快照（由日志推出）：此刻在做什么、搜索进度、各类任务一开始还剩几项。</summary>
+    public State<RunSnapshot> RunInfo { get; } = new(RunSnapshot.Empty);
+    readonly RunTracker _tracker = new();
+    readonly object _trackerSync = new();
     /// <summary>最近一次“测试延迟”实测的 GET /health 往返毫秒数（null 表示尚未测量）。</summary>
     public State<double?> LatencyMs { get; } = new((double?)null);
     /// <summary>诊断页请求为某个账号槽位打开“会话重生成”弹窗（弹窗由根组件渲染）；-1 表示全部账号，0 表示没有待处理的请求。</summary>
@@ -397,9 +401,27 @@ public sealed class DashboardStore : IDisposable
             {
                 var r = await _api.GetLogsAsync(300);
                 var logs = r.Logs ?? new();
-                Logs.Value = logs;
+                // 请求在途时 SSE 已经送到、比这批更新的条目要留下：日志列表不断档，跟踪器也不漏一条。
+                long last = logs.Count > 0 ? logs[^1].Id : 0;
+                var newer = new List<LogEntryDto>();
+                foreach (var e in Logs.Value) if (e.Id > last) newer.Add(e);
+                if (newer.Count == 0) Logs.Value = logs;
+                else
+                {
+                    var merged = new List<LogEntryDto>(logs);
+                    merged.AddRange(newer);
+                    merged.Sort((x, y) => x.Id.CompareTo(y.Id));
+                    Logs.Value = merged;
+                }
                 LatestLogId.Value = r.LatestLogId;
-                TrackLatest(logs.LastOrDefault());
+                // 等待状态只看最新一条日志：要用合并后最新的那条，不能被这批里较旧的一条盖回去。
+                TrackLatest(Logs.Value.Count > 0 ? Logs.Value[^1] : null);
+                lock (_trackerSync)
+                {
+                    // 这批只有最近 300 条：跟踪器把它并进本轮运行见过的全部日志后重放。
+                    _tracker.Rebuild(logs, newer);
+                    PublishRunTracking();
+                }
             });
             _needsFullRefresh = !(statusOk && accountsOk);
         }
@@ -434,6 +456,10 @@ public sealed class DashboardStore : IDisposable
                         });
                         if (entry.Id > LatestLogId.Value) LatestLogId.Value = entry.Id;
                         TrackLatest(entry);
+                        lock (_trackerSync)
+                        {
+                            if (_tracker.Track(entry)) PublishRunTracking();
+                        }
                         break;
                     }
                 case "exit":
@@ -447,6 +473,16 @@ public sealed class DashboardStore : IDisposable
             }
         }
         catch { }
+    }
+
+    // ---- 运行跟踪：此刻在做什么 / 搜索进度 / 计划项数 ----
+    //
+    // 接口在搜索阶段是静止的（没有当前任务，searchSummary 要等搜索全部结束才出，没做的任务也没有记录），
+    // 这些只能从日志读。调用方必须持有 _trackerSync。
+
+    void PublishRunTracking()
+    {
+        RunInfo.Value = _tracker.Snapshot();
     }
 
     // ---- 等待跟踪 ----

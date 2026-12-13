@@ -134,6 +134,10 @@
                                     {
                                         <div class="badge b-blue"><text>进行中</text></div>
                                     }
+                                    else if (row.StatusKind == "partial")
+                                    {
+                                        <div class="badge b-orange"><text>未完成</text></div>
+                                    }
                                     else if (row.StatusKind == "unavailable")
                                     {
                                         <span class="chip-skip"><text>不可用·已跳过</text></span>
@@ -146,14 +150,15 @@
                                     <text class="dt-detail">@row.TimeText</text>
                                 </div>
                             }
-                            @if (card.DailyDone.Count > 0)
+                            @* 本轮运行里每一条每日任务 / 打卡 / 签到结果：做完的写积分，没做完的写结果。 *@
+                            @if (card.DailyItems.Count > 0)
                             {
                                 <div class="dsub">
-                                    @foreach (var it in card.DailyDone)
+                                    @foreach (var it in card.DailyItems)
                                     {
                                         <div @key="it.Key">
                                             <text>· @it.Label</text>
-                                            <text class="num">@it.PointsText</text>
+                                            <text class="num @(it.State == "done" ? "" : it.State == "incomplete" ? "bad" : "off")">@it.PointsText</text>
                                         </div>
                                     }
                                 </div>
@@ -281,7 +286,8 @@
     List<AccountsCard> AllCards => AccountsBuilder.Build(
         AppServices.Store.Accounts.Value,
         AppServices.Store.Status.Value?.Run,
-        AppServices.Store.Points.Value?.Accounts);
+        AppServices.Store.Points.Value?.Accounts,
+        AppServices.Store.RunInfo.Value);
 
     List<AccountsCard> VisibleCards
     {

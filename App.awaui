@@ -68,6 +68,10 @@
                         <div class="run-stat"><text class="k">当前账号</text><text class="v">@CurrentAccountText</text></div>
                         <div class="run-stat"><text class="k">进度</text><text class="v">@ProgressText</text></div>
                         <div class="run-stat"><text class="k">已运行</text><text class="v mono">@AppServices.Store.Elapsed.Value</text></div>
+                        @if (AppServices.Store.IsRunning)
+                        {
+                            <div class="run-stat run-current"><text class="k">当前任务</text><text class="v">@CurrentTaskText</text></div>
+                        }
                         @if (CooldownActive)
                         {
                             <div class="cooldown"><Icon Name="clock" Style="--od-icon-size:15px" /><text>@CooldownText</text></div>

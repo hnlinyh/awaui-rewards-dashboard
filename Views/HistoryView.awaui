@@ -264,7 +264,7 @@
             foreach (var x in a.Activities ?? new List<ActivityResultDto>())
             {
                 bool done = string.Equals(x.Category, "completed", StringComparison.OrdinalIgnoreCase);
-                switch (OverviewHelp.CategoryOf(x.Activity))
+                switch (ActivityRules.CategoryOf(x.Activity))
                 {
                     case "task": taskAll++; if (done) taskDone++; break;
                     case "checkin": checkAll++; if (done) checkDone++; break;

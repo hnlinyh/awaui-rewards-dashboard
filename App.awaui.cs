@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Text.Json.Nodes;
 using System.Threading.Tasks;
@@ -296,10 +297,42 @@ public sealed partial class App
         get
         {
             var s = AppServices.Store.Status.Value;
-            var p = AppServices.Store.Points.Value;
-            int total = p?.AccountsTotal ?? s?.Run?.Accounts?.Count ?? AppServices.Store.Accounts.Value.Count;
-            int seen = s?.Run?.AccountsSeen ?? p?.AccountsSeen ?? 0;
+            int seen = s?.Run?.AccountsSeen ?? AppServices.Store.Points.Value?.AccountsSeen ?? 0;
+            int total = ProgressTotal;
             return total <= 0 ? "—" : (seen + " / " + total);
+        }
+    }
+
+    int ProgressTotal
+    {
+        get
+        {
+            var s = AppServices.Store.Status.Value;
+            var p = AppServices.Store.Points.Value;
+            return p?.AccountsTotal ?? s?.Run?.Accounts?.Count ?? AppServices.Store.Accounts.Value.Count;
+        }
+    }
+
+    // ---- 运行条「当前任务」 ----
+    // 后端没有「此刻在做什么」的字段：活动只在出结果之后才上报，搜索阶段接口更是完全静止。
+    // 这一行由 Store 从本轮运行的日志里读出（RunTracker）；「下一次约」是日志里宣告的等待时长的截止时刻。
+
+    string CurrentTaskText
+    {
+        get
+        {
+            _ = AppServices.Store.Elapsed.Value; // 每秒重算：「下一次约」到点之后要自己消失
+            var task = AppServices.Store.RunInfo.Value.Task;
+            string text = task?.Text is { Length: > 0 } t ? t : "等待后端日志…";
+            // 多个账号同时在跑时，日志可能交替出现，标出这条属于谁。
+            if (task is { Account.Length: > 0 } info && ProgressTotal > 1) text = UiHelp.ShortEmail(info.Account) + " · " + text;
+
+            var wait = AppServices.Store.WaitUntil.Value;
+            if (wait is { } until && until > DateTimeOffset.UtcNow)
+            {
+                text += " · 下一次约 " + until.ToLocalTime().ToString("HH:mm", CultureInfo.InvariantCulture);
+            }
+            return text;
         }
     }
 

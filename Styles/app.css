@@ -202,7 +202,7 @@
 .kpi.mint { background-image:linear-gradient(160deg,#E9F9EE,#FFFFFF); }
 .progress { height:8px; border-radius:99px; background-color:#ECECEF; overflow:hidden; display:flex; }
 .progress > span, .progress > .bar { display:block; height:100%; transition:width 360ms var(--ease-out); }
-.pg-green{background-color:var(--green-fill)} .pg-orange{background-color:var(--orange-fill)} .pg-red{background-color:var(--red-fill)} .pg-skip{background-color:#C7C7CC} .pg-blue{background-color:var(--blue)}
+.pg-green{background-color:var(--green-fill)} .pg-orange{background-color:var(--orange-fill)} .pg-red{background-color:var(--red-fill)} .pg-skip{background-color:#C7C7CC} .pg-blue{background-color:var(--blue)} .pg-purple{background-color:var(--purple-fill)}
 
 /* hero + rings */
 .hero-tile { display:flex; flex-direction:column; gap:14px; justify-content:space-between; background-image:linear-gradient(155deg,#FFFFFF 55%,#F0F6FF); }
@@ -265,6 +265,28 @@
 .kv .k { color:var(--ink-3); font-weight:600; }
 .kv .v { font-weight:700; }
 
+/* 逐项任务列表（总览「今日待办」与「任务明细」；原稿这两处是汇总数字） */
+.todo-list { display:flex; flex-direction:column; gap:7px; }
+.todo-row { display:flex; align-items:center; justify-content:space-between; gap:10px; font-size:12.5px; }
+.todo-row .k { color:var(--ink-3); font-weight:600; }
+.task-grid { display:grid; grid-template-columns:repeat(12,minmax(0,1fr)); gap:16px; }
+.task-col { display:flex; flex-direction:column; gap:8px; min-width:0; }
+.task-h { font-size:12.5px; font-weight:800; color:var(--ink-2); letter-spacing:.2px; margin-bottom:2px; }
+.task-list { display:flex; flex-direction:column; gap:8px; }
+.task-row { display:grid; grid-template-columns:auto minmax(0,1fr) auto auto; gap:12px; align-items:center; padding:9px 12px; border-radius:14px; background-color:var(--card-2); border:1px solid var(--line); transition:opacity var(--dur-ui) var(--ease-out),transform var(--dur-ui) var(--ease-out); }
+.task-row-stack { grid-template-columns:minmax(0,1fr); gap:6px; }
+.task-row-line { grid-template-columns:minmax(0,1fr) auto; }
+.task-line { display:flex; align-items:center; justify-content:space-between; gap:10px; }
+.task-name { font-size:13px; font-weight:700; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.task-sub { font-size:11.5px; color:var(--ink-3); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.task-pts { font-size:13px; font-weight:800; color:var(--orange-ink); white-space:nowrap; }
+.task-time { font-size:11.5px; color:var(--ink-3); white-space:nowrap; font-variant-numeric:tabular-nums; }
+.task-badge { min-width:52px; justify-content:center; }
+
+/* 运行条「当前任务」 */
+.run-current { transition:opacity var(--dur-ui) var(--ease-out),transform var(--dur-ui) var(--ease-out); }
+.run-current .v { color:var(--blue-ink); }
+
 /* ===== Accounts view ===== */
 .toolbar { display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin-bottom:16px; }
 .toolbar .spacer { flex:1 1 auto; }
@@ -309,6 +331,8 @@
 .drow .dt-pts { text-align:right; font-weight:800; font-variant-numeric:tabular-nums; }
 .dsub { padding:2px 0 10px 22px; display:flex; flex-direction:column; gap:4px; }
 .dsub > * { display:flex; justify-content:space-between; font-size:12px; color:var(--ink-2); padding:2px 0; }
+.dsub .num.bad { color:var(--orange-ink); font-weight:600; }
+.dsub .num.off { color:var(--ink-3); font-weight:600; }
 .streak-track { margin-bottom:14px; }
 .streak-track .st-head { display:flex; justify-content:space-between; font-size:12.5px; font-weight:700; margin-bottom:6px; }
 .dots { display:flex; gap:6px; flex-wrap:wrap; }
@@ -603,6 +627,8 @@
   .jump-new { opacity:0; transform:translateX(-50%) translateY(10px) scale(0.95); }
   .confirm-row { opacity:0; transform:translateY(4px); }
   .cooldown { opacity:0; transform:scale(0.96); }
+  .run-current { opacity:0; transform:scale(0.96); }
+  .task-row { opacity:0; transform:translateY(4px); }
   .demo-bar { opacity:0; transform:translateY(-4px); }
   .log-drawer { opacity:0; transform:translateY(-4px); }
   .diag-shot-img { opacity:0; }
@@ -660,7 +686,7 @@
 @media (prefers-reduced-motion:reduce){
   .sse .dot,.state-badge .led,.od-icon.spin-icon,.od-icon.pulse-icon,.digit-box.err,.digit-box.shake,.copy-done .od-icon,.save-head.flash-saved { animation:none !important; }
   .pillnav-hl,.seg-thumb { transition:opacity 120ms linear !important; }
-  .view-stage,.menu,.modal,.lb-panel,.toast,.jump-new,.confirm-row,.cooldown,.demo-bar,.log-drawer,.acc-fold,.acc-fold > .acc-body,.detail-fold,.detail-fold-in,.module-fold,.module-fold-in,.acc-chevron,.select-caret,.toggle .tr .knob,.btn,.pillnav .pill,.field-pill,.seg .seg-btn,.chip,.preset,.preset .p-ico,.check .box,.check .box.on::after,.theme-toggle .od-icon,.menu-item,.lb-close,.cron-chip,.progress > span,.progress > .bar,.diag-shot-img {
+  .view-stage,.menu,.modal,.lb-panel,.toast,.jump-new,.confirm-row,.cooldown,.run-current,.task-row,.demo-bar,.log-drawer,.acc-fold,.acc-fold > .acc-body,.detail-fold,.detail-fold-in,.module-fold,.module-fold-in,.acc-chevron,.select-caret,.toggle .tr .knob,.btn,.pillnav .pill,.field-pill,.seg .seg-btn,.chip,.preset,.preset .p-ico,.check .box,.check .box.on::after,.theme-toggle .od-icon,.menu-item,.lb-close,.cron-chip,.progress > span,.progress > .bar,.diag-shot-img {
     transform:none !important;
     transition-property:opacity,background-color,color,border-color !important;
     transition-duration:120ms !important;
